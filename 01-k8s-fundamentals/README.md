@@ -174,6 +174,11 @@ kubectl get pods
 
 You see `static-web-sched`: your pod name plus the node name. This is a **mirror pod**, a read-only
 copy the kubelet publishes to the API so you can see it. The kubelet owns it, not the API server.
+There is still only **one** running pod (one nginx container on the node). The mirror pod is just a record
+in the API describing it, like a process listed in Task Manager: the listing isn't a second process.
+You can tell a mirror pod by its annotations and owner, e.g. on the API server's own pod:
+`kubectl get pod -n kube-system kube-apiserver-sched -o yaml` shows `kubernetes.io/config.source: file`,
+a `kubernetes.io/config.mirror` annotation, and `ownerReferences` pointing to `Node/sched`.
 
 ```powershell
 kubectl delete pod static-web-sched
@@ -190,7 +195,59 @@ minikube -p sched ssh "sudo rm /etc/kubernetes/manifests/static-web.yaml"
 Runs one command on the node without an interactive shell. Removing the file is the only real way to
 delete a static pod. Check with `kubectl get pods`: gone after a few seconds.
 
-**Interview:** "What's a static pod?", "What are the control-plane components?"
+**Static pods are per node, not "control plane only".** Every node's kubelet has a static pod folder.
+On the workers it's simply empty; check with
+`minikube -p sched ssh -n sched-m02 "sudo grep staticPodPath /var/lib/kubelet/config.yaml"`. A static pod
+runs on whichever node you put its file on. The control plane runs on the control-plane node only
+because that's where kubeadm (the tool minikube uses to build the cluster) put those four files.
+
+To try it on a worker, open a shell on that node instead. `minikube -p sched node list` shows the node
+names, and `-n` picks one:
+
+```powershell
+minikube -p sched ssh -n sched-m02
+```
+
+Repeat the exercise there: the mirror pod is then called `static-web-sched-m02`. To clean up, run
+`minikube -p sched ssh -n sched-m02 "sudo rm /etc/kubernetes/manifests/static-web.yaml"`.
+How you'd reach a node outside minikube: real clusters have no `minikube ssh`. Use plain SSH (often via
+a bastion host), the cloud's remote-command tool (Azure `az vmss run-command`, AWS SSM Session
+Manager), or `kubectl debug node/<name> -it --image=busybox:1.37`. The last one starts a helper pod on
+that node with the node's disk mounted at `/host`, so the folder would be `/host/etc/kubernetes/manifests`.
+
+What you give up compared with a normal pod (all because the API server doesn't own it):
+
+- **No scheduler.** It never moves. If the node dies, the pod is gone; nothing recreates it elsewhere.
+- **No Deployment features.** No replicas, no rolling update, no rollback. You change it by editing the
+  file on each node, which means SSH or config-management tools, not kubectl or Git.
+- **It can't use other API objects.** No ConfigMaps, Secrets or ServiceAccounts; the kubelet can't look
+  them up without the API.
+- **It bypasses the API's control.** The kubelet runs it even if the API would have rejected the pod.
+  Write access to a node's manifest folder is therefore as powerful as cluster-admin on that node:
+  protect it.
+
+**When to use them:** only for things that must run **before the API server exists, or keep running when
+it's down**:
+
+- **The control plane itself**: etcd, kube-apiserver, controller-manager, scheduler. kubeadm, minikube,
+  RKE2 and OpenShift all work this way.
+- **The load balancer in front of several API servers** in a self-managed high-availability cluster,
+  e.g. kube-vip or haproxy+keepalived. Clients reach the API through it, so it can't depend on the API.
+- **Standalone kubelet** on edge or IoT devices: a kubelet with no cluster at all, used as a process
+  supervisor that runs pods from local files.
+
+**For everything else ("one copy on every node", e.g. log or monitoring agents) use a DaemonSet**. It's
+managed through the API, so you get rolling updates, RBAC, GitOps and visibility. Alloy, kube-proxy and
+Calico in this lab are all DaemonSets or Deployments, not static pods.
+
+**Managed clusters (AKS/EKS/GKE):** the provider runs the control plane on its own machines, outside
+your nodes. You won't find kube-apiserver pods in `kube-system`, and you would almost never create a
+static pod there.
+
+**Interview:** "What's a static pod?", "What are the control-plane components?", "Static pod vs DaemonSet?"
+("Static pods are for things that must start without the API server, mainly the control plane and its
+load balancer. For anything else that runs on every node I use a DaemonSet, because it's managed
+through the API.")
 
 ---
 
