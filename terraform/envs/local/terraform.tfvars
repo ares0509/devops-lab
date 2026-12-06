@@ -1,4 +1,4 @@
-gitops_repo_url = "https://github.com/YOUR_GITHUB_USER/devops-lab.git"
+gitops_repo_url = "https://github.com/ares0509/devops-lab.git"
 
 teams = {
   boutique = {

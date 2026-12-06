@@ -14,7 +14,7 @@ metadata:
 spec:
   project: default                  # the AppProject that allows everything
   source:                           # WHAT: one folder in our repo
-    repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+    repoURL: https://github.com/ares0509/devops-lab.git
     targetRevision: main            # follow the main branch
     path: gitops/apps/aiops         # a Kustomize folder: it also turns alert_explainer.py into a ConfigMap
   destination:                      # WHERE

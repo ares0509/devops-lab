@@ -33,7 +33,7 @@ spec:
                                     # clusters/namespaces this app may use. "default" allows everything; a real
                                     # platform gives each team its own project
   source:                           # WHAT to deploy
-    repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git   # which Git repo (set-repo.ps1 fills in the user)
+    repoURL: https://github.com/ares0509/devops-lab.git   # which Git repo (set-repo.ps1 fills in the user)
     targetRevision: main            # which branch, tag or commit. Each new commit on main = a new desired state
     path: gitops/apps/status-api    # which folder. Argo CD sees a kustomization.yaml there, so it runs Kustomize
                                     # on it; a folder of plain YAML files would be applied as is

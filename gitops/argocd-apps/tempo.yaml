@@ -22,7 +22,7 @@ spec:
         releaseName: tempo          # Helm release name: used to name the objects the chart creates
         valueFiles:
           - $values/gitops/values/tempo.yaml  # our settings, read from the source named "values" below
-    - repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+    - repoURL: https://github.com/ares0509/devops-lab.git
       targetRevision: main
       ref: values                   # names this source "values" so the line above can use $values/...
   destination:                      # WHERE

@@ -39,7 +39,7 @@ spec:
           - $values/gitops/values/kube-prometheus-stack.yaml   # our settings. "$values" = the root of the source
                                                                # whose `ref` is "values" (source 2 below)
     # Source 2: our repo, used only to provide the values file
-    - repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+    - repoURL: https://github.com/ares0509/devops-lab.git
       targetRevision: main
       ref: values                   # gives this source the name "values", so source 1 can use "$values/...".
                                     # It has no `path`, so nothing from it is deployed directly

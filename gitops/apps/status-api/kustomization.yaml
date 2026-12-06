@@ -11,5 +11,5 @@ resources:
 # CI rewrites newTag on every successful build of main (see .github/workflows/status-api.yaml).
 images:
   - name: status-api
-    newName: ghcr.io/YOUR_GITHUB_USER/status-api
+    newName: ghcr.io/ares0509/status-api
     newTag: latest
