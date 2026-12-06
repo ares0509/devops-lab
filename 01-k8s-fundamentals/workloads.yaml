@@ -4,6 +4,13 @@
 # HOW TO READ ANY KUBERNETES YAML
 #   Every object has the same four top-level parts:
 #     apiVersion  which version of the API defines this kind (like a namespace + version in .NET)
+#                 Format: <group>/<version>, e.g. apps/v1 = group "apps", version "v1".
+#                 The original Kubernetes objects (Pod, Service, Namespace, ConfigMap, Secret, Node...)
+#                 predate groups. They form the "core" group, which has no name, so it's just "v1".
+#                 Everything added later got a named group: apps/v1 (Deployment...), batch/v1 (Job),
+#                 rbac.authorization.k8s.io/v1, policy/v1, networking.k8s.io/v1, and CRDs such as
+#                 argoproj.io/v1alpha1. List them all: `kubectl api-resources` (APIVERSION column).
+#                 Versions: v1alpha1 (experimental) -> v1beta1 (mostly stable) -> v1 (stable).
 #     kind        the type of object (Pod, Deployment, Service...)
 #     metadata    its name, namespace and labels: how you and other objects refer to it
 #     spec        the DESIRED state: what you want. Kubernetes adds `status` (the ACTUAL state) itself.
@@ -24,6 +31,16 @@ metadata:
 # DEPLOYMENT: for stateless apps (web APIs, frontends). Replicas are interchangeable: any of them can
 # serve any request, so Kubernetes may kill and replace them freely. This is what most apps use.
 # Chain of ownership: Deployment -> ReplicaSet (one per version) -> Pods.
+#   The Deployment never creates pods itself. It creates a ReplicaSet, whose only job is "keep N pods
+#   matching this template", and the ReplicaSet creates the pods.
+#   "Version" = a version of the pod TEMPLATE below. Change the template (e.g. the image) and the
+#   Deployment creates a SECOND ReplicaSet, then scales the new one up and the old one down: that's the
+#   rolling update. The old ReplicaSet stays, at 0 pods, so `kubectl rollout undo` just scales it back up.
+#   (revisionHistoryLimit, default 10, sets how many old ReplicaSets are kept.)
+#   Each object has an ownerReference to its parent, so deleting the Deployment deletes its
+#   ReplicaSets, and they delete their pods (the "garbage collector").
+#   Pod names show the chain: web-7d4b9c8f6d-x2k9p = Deployment "web" + template hash + random suffix.
+#   See it: `kubectl get deploy,rs,pods -n workloads`
 # ----------------------------------------------------------------------------------------------------
 apiVersion: apps/v1            # Deployments live in the "apps" API group
 kind: Deployment
