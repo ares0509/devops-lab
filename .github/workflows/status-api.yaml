@@ -1,0 +1,98 @@
+name: status-api
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/status-api/**", ".github/workflows/status-api.yaml"]
+  pull_request:
+    paths: ["apps/status-api/**"]
+
+# Least privilege: default the token to read-only, widen per job.
+permissions:
+  contents: read
+
+concurrency:
+  group: status-api-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_DIR: apps/status-api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "apps/status-api/requirements*.txt" }
+      - run: pip install -r requirements-dev.txt
+        working-directory: ${{ env.APP_DIR }}
+      - run: ruff check .
+        working-directory: ${{ env.APP_DIR }}
+      - run: pytest -q
+        working-directory: ${{ env.APP_DIR }}
+
+  build:
+    needs: test
+    if: github.event_name == 'push'          # PRs: test only. main: build, scan, publish, deploy.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write                         # push to GHCR with the built-in GITHUB_TOKEN, no PAT
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vars
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/status-api" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build (load locally for scanning)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.APP_DIR }}
+          load: true
+          tags: ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
+          build-args: APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Supply chain lesson: in March 2026 attackers force-pushed 76 of 77 tags of this very action to
+      # credential-stealing code. Tags are mutable, commit SHAs are not. In a real repo pin to the full SHA:
+      #   uses: aquasecurity/trivy-action@<40-char-sha> # v0.36.0     (Dependabot/Renovate keep it updated)
+      - name: Scan image (fail on fixable CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Push
+        run: |
+          docker push "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}"
+          docker tag "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}" "${{ steps.vars.outputs.image }}:latest"
+          docker push "${{ steps.vars.outputs.image }}:latest"
+
+  # GitOps deploy: CI never talks to the cluster. It changes Git; Argo CD (inside the cluster) pulls.
+  # That is how a pipeline "deploys" to a private cluster without any inbound access or kube credentials.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write                         # commit the tag bump
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bump image tag in gitops/
+        working-directory: gitops/apps/status-api
+        run: |
+          kustomize edit set image "status-api=${{ needs.build.outputs.image }}:${{ needs.build.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy(status-api): ${{ needs.build.outputs.tag }}"
+          git push

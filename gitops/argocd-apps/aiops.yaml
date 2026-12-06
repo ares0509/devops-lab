@@ -1,0 +1,37 @@
+# aiops: the alert-explainer service (Phase 7). Alertmanager sends it alerts; it collects evidence from the
+# cluster and asks a local LLM (Ollama) to explain them. Argo CD syncs gitops/apps/aiops/.
+# Same kind as status-api.yaml, which explains every field in detail. Here only the short version.
+
+apiVersion: argoproj.io/v1alpha1    # Argo CD's object type
+kind: Application
+metadata:
+  name: aiops                       # name in the Argo CD UI
+  namespace: argocd                 # where Application objects live (not where the app runs)
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"   # last wave: it receives alerts from Alertmanager (wave 0)
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io   # deleting this Application also deletes what it deployed
+spec:
+  project: default                  # the AppProject that allows everything
+  source:                           # WHAT: one folder in our repo
+    repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+    targetRevision: main            # follow the main branch
+    path: gitops/apps/aiops         # a Kustomize folder: it also turns alert_explainer.py into a ConfigMap
+  destination:                      # WHERE
+    server: https://kubernetes.default.svc   # this same cluster
+    namespace: aiops
+  syncPolicy:
+    automated:                      # sync on every change, by itself
+      prune: true                   # deleted in Git -> deleted in the cluster
+      selfHeal: true                # manual changes are reverted
+    syncOptions:
+      - CreateNamespace=true        # unlike boutique and status-api, Terraform does NOT create this namespace,
+                                    # so Argo CD creates it (a plain namespace, no quota or Pod Security labels)
+      - SkipDryRunOnMissingResource=true   # skip the pre-sync test for types that don't exist yet. Nothing in this
+                                           # folder needs it today; kept so a ServiceMonitor can be added later
+    retry:                          # failed sync: retry up to 10 times, waiting 15s, 30s, 1m... max 5m apart
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

@@ -1,0 +1,38 @@
+# Loki in single-process ("Monolithic", formerly "SingleBinary") mode with local filesystem storage.
+# Prod: SimpleScalable or Distributed with object storage (Azure Blob / S3).
+# Chart lives at grafana-community/helm-charts since 2026. If a key is rejected, check that chart's values.yaml.
+deploymentMode: Monolithic
+loki:
+  auth_enabled: false            # single tenant: no X-Scope-OrgID header needed
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index: { prefix: loki_index_, period: 24h }
+  limits_config:
+    allow_structured_metadata: true
+    volume_enabled: true
+    retention_period: 72h
+  pattern_ingester:
+    enabled: true
+singleBinary:
+  replicas: 1
+  persistence: { size: 5Gi }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+# Turn off everything a laptop does not need
+read: { replicas: 0 }
+write: { replicas: 0 }
+backend: { replicas: 0 }
+chunksCache: { enabled: false }
+resultsCache: { enabled: false }
+lokiCanary: { enabled: false }
+test: { enabled: false }
+minio: { enabled: false }

@@ -1,0 +1,77 @@
+# Zero-trust inside the namespace: deny all ingress, then allow exactly the call graph.
+#   loadgenerator/anyone -> frontend -> ad, cart, checkout, currency, productcatalog, recommendation, shipping
+#   checkout -> cart, currency, email, payment, productcatalog, shipping
+#   recommendation -> productcatalog ; cart -> redis-cart
+# Enforced only because the cluster runs Calico (minikube --cni=calico).
+# Exercise: add egress policies too (remember DNS to kube-system on 53/UDP+TCP, and Alloy on 4317).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny-ingress }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: frontend-from-anywhere }
+spec:
+  podSelector: { matchLabels: { app: frontend } }
+  policyTypes: [Ingress]
+  ingress: [{}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: from-frontend }
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [adservice, recommendationservice, checkoutservice] }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: frontend } } }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: from-frontend-and-checkout }
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [cartservice, currencyservice, shippingservice] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: frontend } }
+        - podSelector: { matchLabels: { app: checkoutservice } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: productcatalog-callers }
+spec:
+  podSelector: { matchLabels: { app: productcatalogservice } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: frontend } }
+        - podSelector: { matchLabels: { app: checkoutservice } }
+        - podSelector: { matchLabels: { app: recommendationservice } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: from-checkout-only }
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [paymentservice, emailservice] }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: checkoutservice } } }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: redis-from-cart }
+spec:
+  podSelector: { matchLabels: { app: redis-cart } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: cartservice } } }]
+      ports: [{ port: 6379, protocol: TCP }]

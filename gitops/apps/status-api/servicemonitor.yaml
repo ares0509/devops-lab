@@ -1,0 +1,11 @@
+# Tells the Prometheus Operator: scrape every Service labelled app=status-api, port "http", path /metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: status-api
+spec:
+  selector: { matchLabels: { app: status-api } }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

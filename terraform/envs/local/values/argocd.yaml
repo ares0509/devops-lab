@@ -1,0 +1,12 @@
+# Minimal Argo CD for a laptop.
+configs:
+  params:
+    server.insecure: true          # TLS terminated nowhere; we only port-forward locally
+  cm:
+    timeout.reconciliation: 60s    # poll Git every 60s (default 180s). Webhooks are the prod answer.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 1

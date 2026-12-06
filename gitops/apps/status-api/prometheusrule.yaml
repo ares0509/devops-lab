@@ -1,0 +1,42 @@
+# Alerts on symptoms users feel (errors, latency), not on causes (CPU). SLO-style thinking.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: status-api
+spec:
+  groups:
+    - name: status-api.rules
+      rules:
+        # Recording rules: precompute expensive queries, reuse in alerts and dashboards
+        - record: status_api:error_ratio:rate2m
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="status-api",status=~"5.."}[2m]))
+            /
+            sum by (namespace) (rate(http_requests_total{job="status-api"}[2m]))
+        - record: status_api:latency_p95:rate2m
+          expr: histogram_quantile(0.95, sum by (namespace, le) (rate(http_request_duration_seconds_bucket{job="status-api"}[2m])))
+
+        - alert: StatusApiHighErrorRate
+          expr: status_api:error_ratio:rate2m > 0.05
+          for: 1m
+          labels: { severity: warning, app: status-api }
+          annotations:
+            summary: "status-api error rate {{ $value | humanizePercentage }}"
+            description: "More than 5% of requests failed over 2 minutes."
+            runbook: "Check recent deploys (Argo CD history), logs in Loki {app=\"status-api\"} |= \"ERROR\", downstreams."
+        - alert: StatusApiHighLatency
+          expr: status_api:latency_p95:rate2m > 0.5
+          for: 1m
+          labels: { severity: warning, app: status-api }
+          annotations:
+            summary: "status-api p95 latency {{ $value | humanizeDuration }}"
+            description: "p95 latency above 500ms for 1 minute."
+        - alert: StatusApiMemoryNearLimit
+          expr: |
+            max by (namespace, pod) (container_memory_working_set_bytes{namespace="status-api", container="status-api"})
+            / max by (namespace, pod) (kube_pod_container_resource_limits{namespace="status-api", container="status-api", resource="memory"}) > 0.8
+          for: 1m
+          labels: { severity: warning, app: status-api }
+          annotations:
+            summary: "{{ $labels.pod }} at {{ $value | humanizePercentage }} of its memory limit"
+            description: "Will be OOMKilled soon. Leak or limit too low?"

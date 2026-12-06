@@ -1,0 +1,64 @@
+# kube-prometheus-stack: Prometheus (metrics), Alertmanager (alerts), Grafana (dashboards), plus the
+# exporters that produce cluster metrics. Installed from the community's Helm chart.
+#
+# THIS FILE IS THE FULLY EXPLAINED REFERENCE for the "Helm chart + our own values file" kind of Application.
+# loki, tempo, alloy and sealed-secrets work the same way. status-api.yaml explains the fields every
+# Application has (finalizer, project, destination, syncPolicy, retry); here the focus is on `sources`.
+#
+# THE IDEA
+#   We don't write Prometheus' YAML ourselves: we use someone else's chart (the "NuGet package") and only
+#   keep our settings (the "appsettings.json", gitops/values/kube-prometheus-stack.yaml) in our repo.
+#   That needs TWO sources: the chart from the chart repo, and the values file from our Git repo.
+#   Argo CD downloads both, runs `helm template` (chart + values -> plain YAML), and applies the result.
+#   It does NOT run `helm install`, so `helm list` won't show this release: Argo CD tracks it instead.
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd                 # where Application objects live (not where the app runs)
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"   # first wave: it brings the ServiceMonitor/PrometheusRule types that the
+                                        # apps in wave 2 use (see the wave caveat in status-api.yaml)
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io   # deleting the Application also deletes what it deployed
+spec:
+  project: default
+  sources:                          # PLURAL: a list of sources, combined into one app
+    # Source 1: the chart
+    - repoURL: https://prometheus-community.github.io/helm-charts   # a Helm repository (what `helm repo add` registers)
+      chart: kube-prometheus-stack  # which chart in that repository. `chart:` instead of `path:` tells Argo CD
+                                    # "this is a Helm chart from a Helm repo, not a folder in Git"
+      targetRevision: "*"           # the chart VERSION. "*" = always the newest one: Argo CD may upgrade it on its
+                                    # own when a new version is published. Lab only. In production pin an exact
+                                    # version (e.g. "72.3.0") and upgrade through a reviewed pull request
+      helm:
+        releaseName: kube-prometheus-stack   # the Helm "release name". Charts use it to name their objects,
+                                             # so changing it later renames (= recreates) everything
+        valueFiles:
+          - $values/gitops/values/kube-prometheus-stack.yaml   # our settings. "$values" = the root of the source
+                                                               # whose `ref` is "values" (source 2 below)
+    # Source 2: our repo, used only to provide the values file
+    - repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+      targetRevision: main
+      ref: values                   # gives this source the name "values", so source 1 can use "$values/...".
+                                    # It has no `path`, so nothing from it is deployed directly
+  destination:
+    server: https://kubernetes.default.svc   # this same cluster
+    namespace: monitoring           # Prometheus, Grafana, Loki, Tempo and Alloy all share this namespace
+  syncPolicy:
+    automated:
+      prune: true                   # removed from the rendered chart output -> removed from the cluster
+      selfHeal: true                # manual changes are reverted
+    syncOptions:
+      - CreateNamespace=true        # Argo CD creates "monitoring" if it doesn't exist (Terraform doesn't create it)
+      - ServerSideApply=true        # let the API server do the merge ("server-side apply"). Needed here: this
+                                    # chart's CRDs are so large that the normal client-side apply fails, because it
+                                    # stores a full copy of each object in an annotation, and annotations have a size
+                                    # limit ("metadata.annotations: Too long")
+    retry:
+      limit: 10                     # up to 10 tries if a sync fails
+      backoff:
+        duration: 15s               # 15s, 30s, 1m, 2m, 4m, then every 5m
+        factor: 2
+        maxDuration: 5m

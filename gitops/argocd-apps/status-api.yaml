@@ -1,0 +1,67 @@
+# status-api: our own Python service (apps/status-api/). Argo CD keeps the YAML in gitops/apps/status-api/
+# running in the cluster.
+#
+# THIS FILE IS THE FULLY EXPLAINED REFERENCE for the "folder from our own repo" kind of Application.
+# boutique.yaml and aiops.yaml work the same way; kube-prometheus-stack.yaml explains the Helm-chart kind.
+#
+# WHAT AN APPLICATION IS
+#   Argo CD's own object type (a CRD). One Application = "take THIS from Git, keep it in sync THERE in the
+#   cluster, in THIS way". Argo CD's pods do nothing until Application objects exist.
+#   Who creates this file's object? The "root" Application (created once by Terraform) watches this whole
+#   folder, gitops/argocd-apps/. Every file you add here becomes a new app in the cluster: "app-of-apps".
+
+apiVersion: argoproj.io/v1alpha1    # Argo CD's API group. The type only exists once Argo CD is installed
+kind: Application
+metadata:
+  name: status-api                  # the name shown in the Argo CD UI and in `kubectl get applications -n argocd`
+  namespace: argocd                 # Application objects must live in Argo CD's own namespace, where it looks for them.
+                                    # (This is NOT where the app runs: that is destination.namespace below.)
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"   # ORDER when the root app creates its children: lower waves first.
+                                        # 0 = cluster tools (Prometheus, Sealed Secrets), 1 = more tools (Loki,
+                                        # Tempo, Alloy), 2 = the apps that use them.
+                                        # Caveat: Argo CD only waits for a wave to be HEALTHY if it can judge the
+                                        # health of an Application object, which needs an extra health check in
+                                        # Argo CD's config (not configured in this lab). Without it, waves only
+                                        # order creation; the retries below cover the rest.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io   # when this Application is deleted, first delete everything it
+                                               # deployed (Deployment, Service...). Without it, deleting the
+                                               # Application leaves the app running, unmanaged ("orphaned")
+spec:
+  project: default                  # an AppProject: a security boundary saying which repos and which
+                                    # clusters/namespaces this app may use. "default" allows everything; a real
+                                    # platform gives each team its own project
+  source:                           # WHAT to deploy
+    repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git   # which Git repo (set-repo.ps1 fills in the user)
+    targetRevision: main            # which branch, tag or commit. Each new commit on main = a new desired state
+    path: gitops/apps/status-api    # which folder. Argo CD sees a kustomization.yaml there, so it runs Kustomize
+                                    # on it; a folder of plain YAML files would be applied as is
+  destination:                      # WHERE to deploy it
+    server: https://kubernetes.default.svc   # the cluster's API address as seen from inside = "this same cluster".
+                                             # One Argo CD can also deploy to other, registered clusters
+    namespace: status-api           # objects without their own namespace go here
+  syncPolicy:                       # HOW to keep it in sync
+    automated:                      # sync by itself whenever Git and the cluster differ.
+                                    # Without `automated`, Argo CD only shows "OutOfSync" and waits for a click
+      prune: true                   # a file removed from Git -> its object is deleted from the cluster.
+                                    # Without it, deleted files leave leftover objects running
+      selfHeal: true                # someone changed the cluster by hand (kubectl edit/scale) -> Argo CD puts
+                                    # Git's version back. This is why the lab says "change Git, not the cluster"
+    syncOptions:
+      - CreateNamespace=false       # don't create the namespace: Terraform creates status-api, with its quota
+                                    # and Pod Security labels. If it's missing, the sync fails: that's on purpose
+      - SkipDryRunOnMissingResource=true   # before syncing, Argo CD does a test run ("dry run"). This folder has a
+                                           # ServiceMonitor and a PrometheusRule, types that only exist once
+                                           # kube-prometheus-stack is installed. On a fresh cluster they may not exist
+                                           # yet; this option skips the test for such objects instead of failing the
+                                           # whole sync
+    retry:                          # if a sync fails (e.g. that type really doesn't exist yet), try again
+      limit: 10                     # up to 10 times
+      backoff:
+        duration: 15s               # first retry after 15 seconds...
+        factor: 2                   # ...then double each time: 30s, 1m, 2m, 4m...
+        maxDuration: 5m             # ...but never wait more than 5 minutes between tries
+# How often does Argo CD look at Git? Every 60s in this lab (timeout.reconciliation in
+# terraform/envs/local/values/argocd.yaml; the default is 3 minutes). In production a Git webhook
+# triggers it instantly.

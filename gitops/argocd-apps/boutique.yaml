@@ -1,0 +1,38 @@
+# boutique: Google's "Online Boutique" demo shop, 11 microservices, used as a realistic app to monitor and
+# break. Argo CD syncs gitops/apps/boutique/, a Kustomize folder that pulls Google's YAML and patches it
+# (tracing on, NetworkPolicies added).
+# Same kind as status-api.yaml, which explains every field in detail. Here only the short version.
+
+apiVersion: argoproj.io/v1alpha1    # Argo CD's object type
+kind: Application
+metadata:
+  name: boutique                    # name in the Argo CD UI
+  namespace: argocd                 # where Application objects live (not where the shop runs)
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"   # last wave: after the monitoring tools (waves 0-1) it sends traces to
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io   # deleting this Application also deletes the shop
+spec:
+  project: default                  # the AppProject that allows everything
+  source:                           # WHAT: one folder in our repo
+    repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+    targetRevision: main            # follow the main branch
+    path: gitops/apps/boutique      # has a kustomization.yaml, so Argo CD renders it with Kustomize
+  destination:                      # WHERE
+    server: https://kubernetes.default.svc   # this same cluster
+    namespace: boutique
+  syncPolicy:
+    automated:                      # sync on every change, by itself
+      prune: true                   # deleted in Git -> deleted in the cluster
+      selfHeal: true                # manual changes are reverted (try: scripts/chaos.ps1 -Scenario bad-image)
+    syncOptions:
+      - CreateNamespace=false       # Terraform creates "boutique" with its quota and Pod Security labels
+      - SkipDryRunOnMissingResource=true   # skip the pre-sync test for types that don't exist yet. Nothing in this
+                                           # folder needs it today; kept so you can add a ServiceMonitor later
+                                           # without breaking the first sync on a fresh cluster
+    retry:                          # failed sync: retry up to 10 times, waiting 15s, 30s, 1m... max 5m apart
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

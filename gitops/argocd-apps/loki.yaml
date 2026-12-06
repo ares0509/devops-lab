@@ -1,0 +1,41 @@
+# loki: stores logs. Alloy (alloy.yaml) collects every pod's logs and sends them here; Grafana queries them.
+# Same kind as kube-prometheus-stack.yaml (Helm chart + our values file), which explains every field in detail.
+
+apiVersion: argoproj.io/v1alpha1    # Argo CD's object type
+kind: Application
+metadata:
+  name: loki                        # name in the Argo CD UI
+  namespace: argocd                 # where Application objects live (not where Loki runs)
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"   # second wave: after Prometheus/Grafana (0), before the apps (2)
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io   # deleting this Application also deletes Loki
+spec:
+  project: default                  # the AppProject that allows everything
+  sources:                          # two sources combined: the chart, and our repo for the values file
+    - repoURL: https://grafana-community.github.io/helm-charts   # Helm repo. The Loki chart moved here from
+                                                                 # grafana.github.io in 2026
+      chart: loki                   # the chart's name in that repo
+      targetRevision: "*"           # chart version: "*" = newest (lab only). Prod: pin an exact version, upgrade via PR
+      helm:
+        releaseName: loki           # Helm release name: used to name the objects the chart creates
+        valueFiles:
+          - $values/gitops/values/loki.yaml   # our settings, read from the source named "values" below
+    - repoURL: https://github.com/YOUR_GITHUB_USER/devops-lab.git
+      targetRevision: main
+      ref: values                   # names this source "values" so the line above can use $values/...
+  destination:                      # WHERE
+    server: https://kubernetes.default.svc   # this same cluster
+    namespace: monitoring           # shared with Prometheus, Grafana, Tempo, Alloy
+  syncPolicy:
+    automated:                      # sync on every change, by itself
+      prune: true                   # removed from the rendered chart -> removed from the cluster
+      selfHeal: true                # manual changes are reverted
+    syncOptions:
+      - CreateNamespace=true        # create "monitoring" if it doesn't exist yet
+    retry:                          # failed sync: retry up to 10 times, waiting 15s, 30s, 1m... max 5m apart
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

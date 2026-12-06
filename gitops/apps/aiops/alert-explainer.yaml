@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: alert-explainer }
+---
+# Read-only, and only what triage needs. Note: no secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: alert-explainer-read }
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: alert-explainer-read }
+subjects: [{ kind: ServiceAccount, name: alert-explainer, namespace: aiops }]
+roleRef: { kind: ClusterRole, name: alert-explainer-read, apiGroup: rbac.authorization.k8s.io }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: alert-explainer, labels: { app: alert-explainer } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: alert-explainer } }
+  template:
+    metadata: { labels: { app: alert-explainer } }
+    spec:
+      serviceAccountName: alert-explainer
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: app
+          image: python:3.12-slim
+          command: ["python", "-u", "/code/alert_explainer.py"]
+          env:
+            - { name: OLLAMA_URL, value: "http://host.minikube.internal:11434" }
+            - { name: OLLAMA_MODEL, value: "llama3.2" }
+          ports: [{ name: http, containerPort: 8080 }]
+          volumeMounts: [{ name: code, mountPath: /code }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+      volumes:
+        - name: code
+          configMap: { name: alert-explainer-code }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: alert-explainer }
+spec:
+  selector: { app: alert-explainer }
+  ports: [{ name: http, port: 8080, targetPort: http }]

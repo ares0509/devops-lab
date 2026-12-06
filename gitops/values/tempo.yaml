@@ -1,0 +1,14 @@
+# Tempo monolithic chart (grafana-community/helm-charts). Receives OTLP from Alloy.
+# If the chart's schema changed (Tempo 3.x re-architecture), compare with its values.yaml.
+tempo:
+  retention: 24h
+  receivers:
+    otlp:
+      protocols:
+        grpc: { endpoint: "0.0.0.0:4317" }
+        http: { endpoint: "0.0.0.0:4318" }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 1Gi }
+persistence:
+  enabled: false
