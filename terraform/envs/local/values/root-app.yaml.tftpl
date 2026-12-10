@@ -1,17 +1,21 @@
+# A TEMPLATE (.tftpl): main.tf's templatefile() replaces $${repo_url} and $${revision}, and the result is
+# Helm values for the argocd-apps chart. That chart turns each entry under `applications:` into an Argo CD
+# Application object. This one is the ROOT app of the app-of-apps pattern.
+# ("$$" in these comments escapes the "$", so the comments themselves aren't filled in.)
 applications:
-  root:
-    namespace: argocd
-    project: default
+  root:                                    # the Application's name (shown in the Argo CD UI)
+    namespace: argocd                      # Application objects live in Argo CD's namespace
+    project: default                       # AppProject = which repos/clusters/namespaces it may use; default = anything
     finalizers:
-      - resources-finalizer.argocd.argoproj.io
-    source:
-      repoURL: ${repo_url}
-      targetRevision: ${revision}
-      path: gitops/argocd-apps
-    destination:
-      server: https://kubernetes.default.svc
-      namespace: argocd
+      - resources-finalizer.argocd.argoproj.io   # deleting this app also deletes what it created (the child apps)
+    source:                                # WHAT to deploy
+      repoURL: ${repo_url}                 # your GitHub repo (Argo CD reads GitHub, not your disk: push first)
+      targetRevision: ${revision}          # branch to follow ("main")
+      path: gitops/argocd-apps             # folder of Application files: each one becomes a child app
+    destination:                           # WHERE to deploy
+      server: https://kubernetes.default.svc   # this same cluster (the API server's in-cluster address)
+      namespace: argocd                    # the child Applications are created in argocd
     syncPolicy:
-      automated:
-        prune: true
-        selfHeal: true
+      automated:                           # apply Git changes by itself, no "Sync" button needed
+        prune: true                        # file removed from Git -> object removed from the cluster
+        selfHeal: true                     # manual change in the cluster -> reverted to Git

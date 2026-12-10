@@ -1,0 +1,21 @@
+# PROD root app. Same shape as envs/local/values/root-app.yaml.tftpl (see the comments there).
+# The difference worth knowing: in a real multi-environment repo each cluster's root app points at ITS OWN folder,
+# e.g. clusters/prod/, which lists the apps and the prod overlays (overlays/prod: more replicas, prod image tags).
+# Promotion to prod = a PR that changes files under that folder.
+applications:
+  root:
+    namespace: argocd
+    project: default
+    finalizers:
+      - resources-finalizer.argocd.argoproj.io   # why main.tf has prevent_destroy on this release
+    source:
+      repoURL: ${repo_url}
+      targetRevision: ${revision}
+      path: clusters/prod                  # placeholder folder in the GitOps repo
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: argocd
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true

@@ -15,6 +15,17 @@
 #      (something like "0/3 nodes are available: 3 node(s) didn't match pod anti-affinity rules").
 #   4. Change `required...` to `preferred...` (it then needs a weight and podAffinityTerm, like the podAffinity
 #      block below) and re-apply: the 4th pod now schedules by doubling up on one node.
+#      Renaming the key alone fails: "strict decoding error: unknown field ...preferredDuring...[0].topologyKey".
+#      The two lists have different item shapes:
+#        required:  each item IS the rule            preferred:  each item is { weight, podAffinityTerm: <the rule> }
+#      Replace the whole `requiredDuring...` block (5 lines) with:
+#          preferredDuringSchedulingIgnoredDuringExecution:
+#            - weight: 100                     # 1-100: how much this preference counts in the node's score
+#              podAffinityTerm:                # the same rule as before, one level deeper
+#                topologyKey: kubernetes.io/hostname
+#                labelSelector:
+#                  matchLabels:
+#                    app: ha-api
 #   5. Clean up: kubectl delete -f scheduling/03-pod-anti-affinity.yaml
 
 apiVersion: apps/v1

@@ -39,8 +39,8 @@ spec:
     spec:
       topologySpreadConstraints:
         - maxSkew: 1                           # counts per domain may differ by at most 1
-          topologyKey: kubernetes.io/hostname  # domain = node
-          whenUnsatisfiable: DoNotSchedule     # HARD: leave the pod Pending rather than break the balance.
+          topologyKey: zone  # domain = node
+          whenUnsatisfiable: ScheduleAnyway     # HARD: leave the pod Pending rather than break the balance.
                                                # ScheduleAnyway = SOFT: prefer balance, but always run the pod
           labelSelector:                       # which pods are counted: this Deployment's own pods
             matchLabels:

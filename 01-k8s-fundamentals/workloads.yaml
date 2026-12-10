@@ -36,6 +36,12 @@ metadata:
 #   "Version" = a version of the pod TEMPLATE below. Change the template (e.g. the image) and the
 #   Deployment creates a SECOND ReplicaSet, then scales the new one up and the old one down: that's the
 #   rolling update. The old ReplicaSet stays, at 0 pods, so `kubectl rollout undo` just scales it back up.
+#   ANY change under `template:` counts (image, env vars, resources, probes, labels), not just the image.
+#   Changes outside it (replicas, strategy) don't: scaling 3 -> 5 reuses the same ReplicaSet.
+#   Gotcha: editing a ConfigMap the pods read is NOT a template change, so nothing restarts. Use
+#   `kubectl rollout restart` (it adds a timestamp annotation to the template) or Kustomize's
+#   configMapGenerator (new name per content -> the template changes).
+#   `kubectl rollout history deploy/web -n workloads` lists the versions ("revisions").
 #   (revisionHistoryLimit, default 10, sets how many old ReplicaSets are kept.)
 #   Each object has an ownerReference to its parent, so deleting the Deployment deletes its
 #   ReplicaSets, and they delete their pods (the "garbage collector").
@@ -69,9 +75,17 @@ spec:
           ports:
             - containerPort: 80      # mostly documentation: says the app listens on 80. Does not open or block anything
           resources:
-            requests:          # what the scheduler RESERVES on a node. Used to decide where the pod fits
-              cpu: 20m         # 20 millicores = 2% of one CPU core
-              memory: 32Mi     # 32 mebibytes
+            requests:          # what the scheduler RESERVES on a node. Used to decide where the pod fits.
+                               # It's bookkeeping, not measurement: the scheduler adds up the REQUESTS of the
+                               # pods already on a node (not their real usage) and places the pod only where
+                               # free = allocatable - sum(requests) is big enough. No node fits -> Pending.
+                               # See a node's sums: `kubectl describe node <name>` -> "Allocated resources".
+              cpu: 20m         # 20 millicores = 2% of one CPU core (1000m = 1 core, so "0.5" = 500m).
+                               # A minimum, not a cap: the container may use MORE CPU when the node has spare.
+                               # When CPU is contested, each container gets a share in proportion to its request
+              memory: 32Mi     # 32 mebibytes (Mi = 1024*1024 bytes; M would be 1000*1000).
+                               # Also used to pick victims: when a node runs low on memory, pods using more than
+                               # their request are evicted first
             limits:            # the hard ceiling enforced at runtime
               memory: 64Mi     # exceed this and the kernel kills the container (OOMKilled, exit code 137)
                                # No CPU limit on purpose: CPU over the limit is only throttled, and throttling
@@ -81,12 +95,64 @@ spec:
             httpGet:
               path: /          # kubelet sends GET http://<pod-ip>:80/ ; any 200-399 response = success
               port: 80
-            periodSeconds: 5   # check every 5 seconds
+            periodSeconds: 5   # check every 5 seconds, for the container's WHOLE life, not just at startup.
+                               # The kubelet on the pod's node sends it (no one else). See it in the logs:
+                               # `kubectl logs deploy/web -n workloads` shows "GET / ... kube-probe/1.xx" every 5s.
+                               # Defaults not written here: timeoutSeconds 1, failureThreshold 3,
+                               # successThreshold 1. So 3 failures in a row (~15s) -> pod NotReady -> removed
+                               # from the Service's endpoints (no traffic), but NOT restarted. When it passes
+                               # again, traffic comes back.
+                               # Siblings: livenessProbe (fails -> container RESTARTED) and startupProbe (runs
+                               # only until the first success, holding the other two off for slow starters).
 ---
 # ----------------------------------------------------------------------------------------------------
 # STATEFULSET: for apps where each replica is NOT interchangeable (databases, Kafka, Elasticsearch).
 # Each pod gets a stable name (db-0, db-1), its own disk that follows it, and pods start and stop in
 # order. Needs a "headless" Service (below) so each pod gets its own DNS name.
+#
+# THE PROBLEM IT SOLVES, IN PLAIN WORDS
+#   A Deployment's pods are anonymous and disposable: web-7d4b9c8f6d-x2k9p dies, web-7d4b9c8f6d-q8m4z
+#   replaces it, nobody cares, because no pod keeps anything. Pods also lose their files when they die:
+#   a container's disk is thrown away with it.
+#   A database can't work like that. Its replicas are NOT the same: one is the primary (takes writes),
+#   the others copy from it. Each has its OWN data files. And clients must reach a SPECIFIC one ("send
+#   writes to the primary"), not a random one.
+#   A StatefulSet gives each pod three things a Deployment doesn't:
+#     1. A fixed NAME: db-0, db-1. If db-1 dies, the replacement is called db-1 again, not something random.
+#     2. Its OWN DISK: db-0 always gets disk data-db-0, db-1 always gets data-db-1, even after a restart.
+#     3. A fixed DNS ADDRESS: db-0.db.workloads.svc.cluster.local always reaches db-0 (via the Service below).
+#   Plus an order: db-0 starts first, db-1 only once db-0 is Ready (the primary first, then the replicas).
+#   .NET comparison: think of a SQL Server Always On group. SQL01 is the primary, SQL02 the secondary,
+#   each with its own .mdf files, and the app connects to a specific listener/name. You'd never let a
+#   load balancer send writes to a random one, or give SQL02 a fresh empty disk after a reboot.
+#
+# WHAT IT DOES NOT DO
+#   It doesn't make the database replicate. The two Redis pods below are two separate, unrelated Redis
+#   servers: setting up "db-1 copies db-0" is Redis' own config. In real life you use a Helm chart or an
+#   "operator" (e.g. CloudNativePG for Postgres) that sets that up, or simply a managed database (Azure
+#   SQL, RDS), which is what most teams do.
+#
+# ON AKS/EKS: STATEFULSET OR MANAGED DATABASE?
+#   Production data you can't lose (orders, users): usually the cloud's managed service (Azure SQL,
+#   Azure Database for PostgreSQL, RDS/Aurora, Cosmos DB, Azure Managed Redis, ElastiCache). You pay
+#   more, but backups, point-in-time restore, zone failover and patching are the provider's job.
+#   StatefulSets are still common for:
+#     - tools that keep their own data: Prometheus, Alertmanager, Loki, Tempo, Kafka, Elasticsearch.
+#       In this lab, Prometheus and Alertmanager run as StatefulSets (prometheus-...-0), as does Loki.
+#     - dev/test and per-PR environments: a throwaway Postgres pod is cheaper and faster than a PaaS
+#       instance per branch.
+#     - teams that must run anywhere (on-prem, air-gapped, multi-cloud), usually through an operator.
+#   A cache you can lose doesn't even need a StatefulSet: the shop's redis-cart (gitops/apps/boutique)
+#   is a plain Deployment with a throwaway volume. A restart only empties the shopping carts.
+#
+# THE STORAGE WORDS (used in volumeClaimTemplates below)
+#   PersistentVolumeClaim (PVC) = a request: "I need 100Mi of disk". Lives in the namespace, like a pod.
+#   PersistentVolume (PV)       = the actual disk that satisfies the request (an Azure Disk, an EBS volume,
+#                                 a folder on a node in minikube). Cluster-wide.
+#   StorageClass                = which kind of disk to create on demand. `kubectl get storageclass`;
+#                                 minikube's default is "standard".
+#   Flow: the StatefulSet creates a PVC per pod -> the StorageClass creates a PV for it -> the PVC is
+#   "Bound" to that PV -> the pod mounts it. Like a connection string (PVC) vs the database it points at (PV).
 # ----------------------------------------------------------------------------------------------------
 apiVersion: v1
 kind: Service                  # a Service gives a set of pods one stable name/address (pods come and go, IPs change)
@@ -121,7 +187,15 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
-          volumeMounts:
+          volumeMounts:        # WHERE a volume appears inside this container. It never creates storage itself.
+                               # Volumes always take two steps, linked by NAME:
+                               #   1. the pod declares a volume (WHAT: a disk, a ConfigMap, a scratch folder...)
+                               #      normally under spec.template.spec.volumes
+                               #   2. a container mounts it by that name at a path (WHERE)
+                               # Here step 1 is volumeClaimTemplates below: for every pod, the StatefulSet creates
+                               # a PVC and adds a volume named "data" to the pod for you. That's why this pod
+                               # spec has no `volumes:` section. Compare gitops/apps/aiops/alert-explainer.yaml:
+                               # a normal `volumes:` entry (a ConfigMap) mounted at /code.
             - name: data       # mount the volume named "data" (created from the template below)...
               mountPath: /data #   ...at /data inside the container, where Redis writes its files
           resources:
@@ -140,7 +214,12 @@ spec:
           - ReadWriteOnce      # the disk can be mounted read-write by one node at a time (typical for block disks)
         resources:
           requests:
-            storage: 100Mi     # disk size. minikube's default StorageClass creates a folder on the node
+            storage: 100Mi     # disk size. No storageClassName given, so the default StorageClass is used.
+                               # In minikube that's "standard", which just creates a folder on a node
+                               # (/tmp/hostpath-provisioner/...). Lab caveat: that folder isn't tied to a
+                               # node, so on this 3-node cluster a db-1 that moves to another node finds an
+                               # empty folder there. A real cloud disk (Azure Disk, EBS) is detached and
+                               # re-attached to the new node, so the data truly follows the pod.
 ---
 # ----------------------------------------------------------------------------------------------------
 # DAEMONSET: exactly one pod on every node (or every matching node). Used for per-node agents: log

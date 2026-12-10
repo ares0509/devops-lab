@@ -1,0 +1,43 @@
+# PROD Helm values for the argo-cd chart. Compare with envs/local/values/argocd.yaml (minimal laptop setup).
+# All keys checked against chart 10.20.7: helm show values argo/argo-cd --version 10.20.7
+global:
+  domain: argocd.shop.example.com        # placeholder: the URL people open; used for ingress and SSO redirects
+
+# --- High availability: Argo CD keeps working when a node is drained or lost -----------------------
+redis-ha:
+  enabled: true                          # 3 Redis replicas with failover instead of a single Redis pod
+controller:
+  replicas: 1                            # the application controller shards by cluster: 1 is fine for one cluster
+server:
+  replicas: 2                            # UI/API
+  ingress:                               # reach the UI via the cluster's ingress controller, not port-forward
+    enabled: true
+    ingressClassName: nginx              # whichever ingress/gateway the cluster runs
+    tls: true                            # HTTPS (certificate from cert-manager, for example)
+repoServer:
+  replicas: 2                            # clones Git and renders manifests: the busiest component
+applicationSet:
+  replicas: 2
+
+configs:
+  cm:
+    # --- Single sign-on with Entra ID (instead of the local admin user) ---------------------------
+    admin.enabled: "false"               # no shared admin password in prod: everyone logs in as themselves
+    oidc.config: |
+      name: Entra ID
+      issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
+      clientID: <app-registration-client-id>
+      clientSecret: $oidc.entra.clientSecret
+      requestedScopes: ["openid", "profile", "email"]
+      requestedIDTokenClaims:
+        groups:
+          essential: true
+    # "$oidc.entra.clientSecret" is NOT the secret: it points to the key oidc.entra.clientSecret in the Secret
+    # argocd-secret, which is created from a SealedSecret / External Secrets, never written in this file.
+
+  rbac:
+    # Who may do what in Argo CD (its own RBAC, separate from Kubernetes RBAC). g = group -> role.
+    policy.default: role:readonly        # every logged-in user can look
+    policy.csv: |
+      g, 44444444-4444-4444-4444-444444444444, role:admin
+    # ^ Entra group object ID of the platform team (placeholder). App teams get per-project roles in AppProjects.

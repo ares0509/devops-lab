@@ -4,6 +4,9 @@
 *.tfstate.*
 crash.log
 *.tfplan
+# a saved plan contains every value in plain text, secrets included. `plan -out=tfplan` has no extension:
+tfplan
+*.tfplan.json
 # Python
 __pycache__/
 *.pyc

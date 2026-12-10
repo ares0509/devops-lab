@@ -26,6 +26,12 @@ spec:
     pods: "10"                 # at most 10 pods exist at once
     services.loadbalancers: "0"      # no Services of type LoadBalancer (in a cloud, each one costs money)
     persistentvolumeclaims: "2"      # at most 2 disks claimed
+    # These are TOTALS for the whole namespace, not per pod. Example: two pods each requesting cpu 1 + 1Gi
+    # would need 2 cores + 2Gi of requests together, so the first fits and the second is rejected
+    # ("exceeded quota ... used: requests.cpu=1, limited: requests.cpu=1"). In THIS namespace even the first
+    # one fails, because the LimitRange below allows at most 512Mi per container.
+    # Two pods that DO fit: each requests cpu 500m + memory 512Mi, limits cpu 1 + memory 512Mi
+    # -> requests 1 core + 1Gi, limits 2 cores + 1Gi in total.
     # Side effect worth knowing: once a quota limits requests.* or limits.*, every new pod MUST state those
     # values, or it is rejected. The LimitRange below fills them in for pods that don't.
 ---
@@ -37,6 +43,15 @@ metadata:
 spec:
   limits:
     - type: Container          # these rules apply to each container (other types: Pod, PersistentVolumeClaim)
+      # Naming trap: `default` = the default LIMITS, `defaultRequest` = the default REQUESTS. Each fills in
+      # only what the container left empty:
+      #   sets nothing              -> gets both: requests 50m/64Mi, limits 200m/128Mi
+      #   sets only requests        -> gets the default LIMITS. If its request is bigger than 128Mi it's
+      #                                rejected ("must be less than or equal to memory limit of 128Mi")
+      #   sets only limits          -> its requests become EQUAL TO ITS LIMITS (a built-in Kubernetes rule
+      #                                that runs first), so defaultRequest is not used
+      #   sets both                 -> nothing filled in; only `max` below is checked
+      # If you leave defaultRequest out of a LimitRange, it is set to the same values as `default`.
       default:                 # a container with no LIMITS gets these limits written into it
         cpu: 200m
         memory: 128Mi

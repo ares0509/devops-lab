@@ -1,12 +1,14 @@
-# Minimal Argo CD for a laptop.
+# Helm VALUES for the argo-cd chart: our overrides on top of the chart's defaults (like appsettings.json).
+# Not Terraform: main.tf reads this file with file() and hands it to Helm.
+# See every setting the chart offers: helm show values argo/argo-cd
 configs:
   params:
-    server.insecure: true          # TLS terminated nowhere; we only port-forward locally
+    server.insecure: true          # serve the UI over plain HTTP: we only reach it through kubectl port-forward
   cm:
-    timeout.reconciliation: 60s    # poll Git every 60s (default 180s). Webhooks are the prod answer.
+    timeout.reconciliation: 60s    # check Git every 60s (default 180s). In production a Git webhook triggers it instantly.
 dex:
-  enabled: false
+  enabled: false                   # Dex = built-in SSO bridge (log in with GitHub/Entra). Lab uses the local admin user.
 notifications:
-  enabled: false
+  enabled: false                   # Slack/Teams messages on sync events: not needed here
 applicationSet:
-  replicas: 1
+  replicas: 1                      # ApplicationSet controller: generates many Applications from a template (one per cluster, per folder)

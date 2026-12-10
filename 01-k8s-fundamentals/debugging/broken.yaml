@@ -1,5 +1,5 @@
 # DEBUGGING DOJO. Do not read this file before trying. Answers are at the bottom.
-#   kubectl apply -f debugging/broken.yaml        then follow README section 6
+#   kubectl apply -f debugging/broken.yaml        then follow README section 7
 #
 # Unlike the other files, the cases below have NO line-by-line comments: a comment next to the broken
 # line would give the answer away. Instead, this glossary explains every field the file uses. Read it

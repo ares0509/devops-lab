@@ -1,7 +1,7 @@
 # Phase 1: Kubernetes fundamentals
 
 What you get out of this phase: you can explain how a cluster is built, choose the right workload type,
-limit what a team can use, control where pods run, restrict who can do what, and debug a broken pod
+give it a stable address with a Service, limit what a team can use, control where pods run, restrict who can do what, and debug a broken pod
 from its symptoms. These are the core Kubernetes interview questions; the short answers are in
 [`docs/interview-answers.md`](../docs/interview-answers.md).
 
@@ -40,6 +40,17 @@ Flags you will see everywhere:
 
 Type names have short forms: `po` pods, `deploy` deployments, `rs` replicasets, `sts` statefulsets,
 `ds` daemonsets, `svc` services, `ns` namespaces, `pvc` persistentvolumeclaims.
+`kubectl api-resources` lists them all (SHORTNAMES column).
+
+**`deploy/web` = `<type>/<name>`.** Same as `deploy web` with a space; the slash form lets you mix types in
+one command (`kubectl get deploy/web svc/web`). It's not a URL: kubectl turns it into the API call
+`GET /apis/apps/v1/namespaces/<ns>/deployments/web` (add `-v=6` to any command to see the real URL).
+- Several Deployments: each has its own name, so `deploy/web`, `deploy/api`. Names are unique per type
+  **per namespace**, so `-n` is part of the address too.
+- Several types with the same name: qualify with the API group, `<type>.<group>/<name>`. Your cluster
+  really has two "pods": `pods` (core `v1`, the real pods) and `pods.metrics.k8s.io` (CPU/memory
+  readings from metrics-server, what `kubectl top` reads). Plain `pods` means the core one. CRDs can
+  clash the same way, e.g. Knative's `services.serving.knative.dev` vs the core `services`.
 
 **Which cluster am I talking to?** kubectl can know several clusters. Your config file (`~/.kube/config`)
 holds a list of **contexts** (a context = a cluster + your user there + a default namespace). Every command goes to
@@ -264,6 +275,19 @@ it explains every field.
 | Job | Run once to completion | random | finished = success, not restarted |
 | CronJob | Run a Job on a schedule | `report-<time>-...` | creates Jobs, which create pods |
 
+First make sure kubectl points at the 3-node `sched` cluster, not your main one:
+
+```powershell
+minikube profile list                 # sched must be "OK" (running), not "Stopped"
+kubectl config current-context        # must print "sched"
+kubectl get nodes                     # must list sched, sched-m02, sched-m03
+```
+
+If it says `minikube`, run `minikube start -p sched` (if stopped), then `kubectl config use-context sched`.
+Every `minikube start` (also the one in `bootstrap.ps1`) switches the current context to the cluster it
+started, so this is easy to miss. On the 1-node main cluster everything still works, but you'll see only
+one `node-agent` pod (one node = one DaemonSet pod) and all pods on the same node.
+
 ```powershell
 kubectl apply -f workloads.yaml
 ```
@@ -309,7 +333,20 @@ kubectl -n workloads rollout undo deploy/web
 
 - **`set image deploy/web web=nginx:1.27`**: in Deployment `web`, set container `web`'s image to
   `nginx:1.27` (it was `nginx:1.27-alpine`). Any change to the pod template starts a rollout.
-- **`rollout status`**: waits and reports progress until the rollout finishes. With `maxSurge: 1,
+  `deploy/web` = the Deployment's name (`metadata.name`); the `web=` before the image = the
+  **container's** name (`containers[].name`). Both happen to be "web" here.
+  **Where does it change?** Only in the cluster: the Deployment object stored in the API server (etcd),
+  field `spec.template.spec.containers[web].image`. Your `workloads.yaml` on disk is **not** touched.
+  The file and the cluster now disagree ("drift"). See it:
+  ```powershell
+  kubectl -n workloads get deploy web -o jsonpath="{.spec.template.spec.containers[0].image}"   # nginx:1.27
+  $env:Path += ";C:\Program Files\Git\usr\bin"   # kubectl diff calls a `diff` program; Git for Windows has one
+  kubectl diff -f workloads.yaml       # shows what `apply` would change back: 1.27 -> 1.27-alpine
+  ```
+  Running `kubectl apply -f workloads.yaml` again would put `nginx:1.27-alpine` back.
+- **`rollout status`**: only **watches**; it starts nothing. The rollout already began the moment `set image`
+  changed the Deployment: kubectl returned immediately and the Deployment controller (inside the cluster)
+  does the work in the background. Ctrl+C stops watching, not the rollout. It waits and reports progress until the rollout finishes. With `maxSurge: 1,
   maxUnavailable: 0` it adds one new pod, waits until it is Ready, removes one old pod, and repeats.
   CI/CD pipelines run this command to fail the deployment if the rollout gets stuck.
 - **`get rs`**: two ReplicaSets now, one per version. The old one is scaled to 0 but kept, which is
@@ -321,13 +358,207 @@ kubectl -n workloads rollout undo deploy/web
 `set image` is an **imperative** change: a command, not a file. Fine for learning. In the GitOps phases
 you change the image in Git instead, and Argo CD would undo a manual `set image`.
 
-**Clean up:** `kubectl delete namespace workloads` (deletes everything inside, including the disks).
+**Clean up:** keep the namespace for section 3, which uses the `web` Deployment. Afterwards:
+`kubectl delete namespace workloads` (deletes everything inside, including the disks).
 
 **Interview:** "Which workload types do you know, and when do you use each?", "How does a rolling update work?"
 
 ---
 
-## 3. Limit what a namespace can consume
+## 3. Services: a stable address for pods
+ 
+**Goal:** reach the `web` pods by a name that never changes, see how a Service picks its pods, and watch
+an unhealthy pod drop out of the traffic. Read [`services.yaml`](services.yaml) first.
+
+A Service is **not a workload**: it runs nothing. Pods get a new IP every time they're recreated, so a
+Service gives them one fixed name and IP, and forwards to whichever matching pods are healthy right now.
+
+| Type | Reachable from | Typical use |
+|---|---|---|
+| `ClusterIP` (default) | inside the cluster only | service-to-service calls (frontend -> API) |
+| `NodePort` | `<any node IP>:30000-32767` | building block; quick tests |
+| `LoadBalancer` | a cloud load balancer's IP | exposing one service on AKS/EKS |
+| Headless (`clusterIP: None`) | DNS returns pod IPs directly | StatefulSets (`db` in workloads.yaml) |
+| `ExternalName` | DNS alias to an outside name | pointing at a managed database |
+
+For web traffic from outside you normally put **one** Ingress or Gateway (a single load balancer routing by
+hostname/path) in front of many ClusterIP Services, instead of one LoadBalancer per Service.
+
+**A real-life example: an online shop on AKS.** Three node VMs in an Azure VNet subnet, two apps:
+
+```
+                    customer's browser: https://shop.contoso.com
+                                  │  DNS: shop.contoso.com -> 20.50.60.70
+                                  ▼
+ Azure Load Balancer  20.50.60.70 (public IP)          <- created by Kubernetes for the ONE LoadBalancer Service
+                                  │  forwards to any healthy node
+                                  ▼
+ node VMs   10.224.0.4 / .5 / .6 : 31443               <- NODE IPs: the only addresses the VNet can route to
+                                  │  kube-proxy rules on that node
+                                  ▼
+ gateway pods (e.g. Envoy Gateway)                     <- reads the HTTP host/path, picks a Service
+                                  │  http://frontend.shop:80
+                                  ▼
+ Service frontend  ClusterIP 10.0.12.7                 <- internal only
+                                  ▼
+ frontend pods  10.244.1.15 / 10.244.2.9               <- POD IPs
+                                  │  http://cart.shop:80  (internal call, never leaves the cluster)
+                                  ▼
+ Service cart  ClusterIP 10.0.40.2  ->  cart pods
+```
+
+What you'd actually write:
+- `frontend` and `cart`: a Deployment plus a **ClusterIP** Service each. No node IPs, no NodePorts.
+- The gateway: installed once with Helm. Its chart creates **one** Service of type **LoadBalancer**; Azure sees
+  it and creates the load balancer and public IP, forwarding to every node (the drawing shows the general
+  node IP:nodePort form; see "Why a port at all?" below for Azure's shortcut). Nobody types a node IP.
+- A route (`HTTPRoute`, or an `Ingress` in older setups): "host `shop.contoso.com` -> Service `frontend`, port 80".
+- DNS: an A record `shop.contoso.com -> 20.50.60.70` (often automated by external-dns).
+
+**How does frontend reach the right app?** By **name**. Each app has its own Service, so its own name and
+its own ClusterIP: `cart -> 10.0.40.2`, `auth -> 10.0.40.9`. The frontend's config says `CART_URL=http://cart`,
+`AUTH_URL=http://auth`; DNS turns the name into that Service's IP. Two Services can never share a ClusterIP
+(the API refuses: "provided IP is already allocated"). One Service can't route `/cart` and `/auth` to
+different apps either: it only sees IP and port, not URLs. Routing by path or hostname is the gateway's job.
+A gateway doesn't replace the per-app Services, it **uses** them: each route ends in `backendRefs: [{ name: cart }]`,
+a Service name, and that Service is how the gateway finds cart's pods. What's shared is the **gateway's own**
+Service (the one LoadBalancer), the single front door for all apps.
+
+So node IPs are **plumbing**: they're the cluster's doors to the outside network, because the node VMs are the
+only things the VNet knows about. Pod IPs and ClusterIPs exist only inside the cluster. You rarely touch node IPs
+yourself; the cloud load balancer uses them. Office comparison: node IP = the building's street address,
+ClusterIP = an internal phone extension ("Sales"), pod IP = the desk where a salesperson sits today.
+
+```powershell
+kubectl apply -f workloads.yaml      # if you deleted the namespace after section 2
+kubectl apply -f services.yaml
+kubectl get svc -n workloads
+```
+
+```
+NAME           TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)        AGE
+db             ClusterIP   None             <none>        6379/TCP       ...   <- headless
+web            ClusterIP   10.97.177.89     <none>        80/TCP         ...   <- virtual IP, stable
+web-nodeport   NodePort    10.106.195.126   <none>        80:30080/TCP   ...   <- port 80 inside, 30080 on nodes
+```
+
+**How it finds its pods: labels.** `selector: { app: web }` matches every pod with that label. The result
+is kept in **EndpointSlice** objects, one IP per pod plus a `ready` flag:
+
+```powershell
+kubectl describe endpointslice -n workloads -l kubernetes.io/service-name=web
+```
+
+Three addresses, each `Ready: true`. **kube-proxy** on every node turns this list into network rules
+(iptables), so a packet to the Service IP is rewritten to one of the ready pod IPs. No proxy process sits in
+the path; the Service IP is "virtual" and you can't ping it.
+
+Optional, look under the hood: the actual rules kube-proxy wrote on a node:
+
+```powershell
+minikube -p sched ssh -n sched-m02 "sudo iptables-save -t nat | grep 'workloads/web:http'"
+```
+
+- `KUBE-SERVICES -d 10.111.43.200 --dport 80 -j KUBE-SVC-...`: "a packet TO the ClusterIP, port 80: jump to
+  this Service's chain".
+- `KUBE-SVC-... --probability 0.333 / 0.5 / (rest)`: pick one pod at random. 1/3, then 1/2 of the rest, then
+  the remainder = an even 1/3 each. That's all the "load balancing" is.
+- `KUBE-SEP-... -j DNAT --to-destination 10.244.5.94:80`: rewrite the destination to that pod's IP.
+
+So the ClusterIP is replaced by a pod IP **on the sender's own node**, before the packet leaves it. On the
+network you only ever see pod IPs. A NodePort (`grep 30080`) jumps into the same kind of chain: it's a
+second entrance to the same rules, not a hop through the ClusterIP.
+
+**Call it from inside the cluster.** Start a throwaway pod with a shell in the same namespace:
+
+```powershell
+kubectl run -it tmp --rm --restart=Never --image=busybox:1.37 -n workloads -- sh
+```
+
+- `run -it tmp` creates a pod named `tmp` and attaches your terminal to it (`-i` input, `-t` terminal).
+- `--rm` deletes the pod when you exit; `--restart=Never` makes it a plain pod, not a Deployment.
+- `-- sh` is the command to run in it: a shell. You're now inside the cluster network.
+
+```sh
+wget -qO- http://web | grep title                      # <title>Welcome to nginx!</title>
+nslookup web.workloads.svc.cluster.local                # ONE address: the Service's virtual IP
+nslookup db.workloads.svc.cluster.local                 # TWO addresses: the pod IPs (headless)
+nslookup db-0.db.workloads.svc.cluster.local            # one specific StatefulSet pod
+exit
+```
+
+- **`http://web` works because of DNS.** Every Service gets `<name>.<namespace>.svc.cluster.local`. From
+  the same namespace the short name `web` is enough; from another namespace use `web.workloads`.
+- The difference between ClusterIP and headless is visible in the DNS answers: one virtual IP vs. the pods
+  themselves.
+
+**NodePort: one port on every node.** The `web` pods run on only some nodes, yet every node answers:
+
+```powershell
+kubectl get pods -n workloads -l app=web -o wide                                # note which nodes have pods
+minikube -p sched ip -n sched                                                   # the control-plane node's IP
+minikube -p sched ssh "curl -s -o /dev/null -w '%{http_code}\n' http://<that IP>:30080"   # 200
+```
+
+The `curl` runs on a node (the Docker network the nodes live on isn't reachable from Windows), and it
+returns `200` even from a node with no web pod on it: kube-proxy forwards the request to a node that has
+one. A cloud LoadBalancer Service works the same way: the cloud load balancer sends traffic to the
+NodePort on the nodes.
+
+**Why a port at all?** The public IP belongs to the **load balancer**, not to the nodes. Behind it, every node
+has only **one** IP, shared by everything on that node: all your Services, the kubelet (10250), SSH. So the
+load balancer needs something on the node that means "this Service and no other": a port. One building
+address, and the nodePort is the apartment number. It comes from a reserved range (30000-32767) so it
+never clashes with real programs on the node, and Kubernetes hands out a unique one per Service.
+Where NodePorts are used:
+- **Under LoadBalancer Services:** AWS NLB (instance mode) and on-prem load balancers (F5, HAProxy, MetalLB
+  setups) send to node IP:nodePort exactly as drawn above. Azure's standard load balancer takes a shortcut:
+  it delivers packets still addressed to the public IP, and kube-proxy has a rule for that IP too, but the
+  nodePort is still allocated.
+- **On-prem without a cloud:** point your own load balancer at node IP:nodePort.
+- **Quick tests,** as here.
+**Who creates that load balancer?** Two different things balance load:
+- **kube-proxy** (built in, a DaemonSet on every node): the random pick among pods inside the cluster.
+- **The external load balancer** in front of the nodes: not part of Kubernetes. On AKS the control plane's
+  cloud-controller-manager creates an Azure Load Balancer automatically when a Service of type
+  `LoadBalancer` appears (you pay for it as a normal Azure resource). On EKS the built-in support is basic;
+  teams install the **AWS Load Balancer Controller** add-on (Helm) to get NLBs/ALBs. On minikube, bare metal
+  or on-prem nothing creates one: `EXTERNAL-IP` stays `<pending>` until you add **MetalLB** (hands out IPs
+  from a range you give it) or run `minikube tunnel`.
+
+Some setups skip the nodes entirely: when pods have real VNet IPs (Azure CNI without overlay, AWS VPC CNI),
+a load balancer can target pod IPs directly (AWS "IP mode", Azure Application Gateway for Containers).
+
+**Readiness decides who gets traffic.** Break one pod so its readiness probe fails (nginx then has no
+page at `/`):
+
+```powershell
+$pod = kubectl get pods -n workloads -l app=web -o jsonpath="{.items[0].metadata.name}"
+kubectl exec -n workloads $pod -- rm /usr/share/nginx/html/index.html
+kubectl get pods -n workloads -l app=web                                         # after ~15s: that pod is 0/1
+kubectl describe endpointslice -n workloads -l kubernetes.io/service-name=web   # its IP now has Ready: false
+```
+
+- `jsonpath="{.items[0].metadata.name}"` pulls out just the first pod's name, saved in `$pod`.
+- The pod keeps **running** (no restart; that would be a liveness probe), but the Service stops sending it
+  traffic. Three readiness failures in a row (3 x 5s) flip it.
+- The IP stays in the EndpointSlice, marked `Ready: false`, so tools can see it exists but is unhealthy.
+- Fix it: `kubectl delete pod -n workloads $pod`. The ReplicaSet creates a fresh pod, which becomes ready.
+
+**`port` vs `targetPort` vs `nodePort`:** clients use `port` (on the Service IP), the container listens on
+`targetPort`, and `nodePort` is opened on every node. The lab's Online Boutique has a Service
+`frontend-external` (port 80 -> container 8080), which is why the port-forward is `svc/frontend-external 8081:80`.
+
+**`kubectl port-forward`** (used throughout this lab) is a different thing: a tunnel from your laptop through
+the API server to one pod, for you alone. Handy for debugging, not a way to publish an app.
+
+**Interview:** "What Service types are there?", "How does a Service know which pods to send traffic to?",
+"ClusterIP vs headless?", "Why isn't my pod getting traffic?" (labels don't match the selector, or the
+readiness probe fails: check `kubectl describe endpointslice`)
+
+---
+
+## 4. Limit what a namespace can consume
 
 **Goal:** stop one team from using up the whole cluster. Read [`quota.yaml`](quota.yaml) and
 [`quota-test.yaml`](quota-test.yaml) first.
@@ -336,6 +567,20 @@ you change the image in Git instead, and Argo CD would undo a manual `set image`
 - A **LimitRange** sets rules and **defaults per container**.
 - Both are checked at **admission**: when a pod is created, before it is stored. A pod that breaks a rule
   is rejected with an error immediately. It doesn't go Pending; it never exists.
+
+**Four things, two levels.** Requests and limits are numbers **each container** declares about itself. Quota and
+LimitRange are **admin rules** about those numbers:
+
+| | What it is | Who writes it | Analogy: an office building |
+|---|---|---|---|
+| **request** | the amount reserved for the container. The scheduler uses it to pick a node; it's guaranteed | the app team, in the pod spec | desks you **book**. The building places you on a floor with enough free bookings |
+| **limit** | the hard ceiling at runtime. Over the CPU limit = slowed down; over the memory limit = killed (OOMKilled) | the app team, in the pod spec | the most desks you may **spread into** if they're free. Take more and you're thrown out |
+| **ResourceQuota** | a ceiling on the **sum** of all requests/limits in the namespace | the platform/admin team | the **department's total budget**: 10 desks for everyone together |
+| **LimitRange** | rules **per container**: max/min, plus **defaults** for containers that state nothing | the platform/admin team | **per-person rules**: nobody books more than 2 desks; say nothing and you get 1 |
+
+Order of checks when a pod is created: LimitRange fills in missing values and checks each container,
+then the quota adds the pod to the namespace's running total, then the scheduler finds a node with enough
+free **requests**. Limits only matter later, while the container runs.
 
 ```powershell
 kubectl apply -f quota.yaml
@@ -378,13 +623,13 @@ Try the other rules:
    `kubectl -n team-a describe rs` (look for "exceeded quota"). In real life this is how "my deployment
    is stuck at 9/11 and there's no error anywhere" happens.
 
-**Clean up:** `kubectl delete namespace team-a` (but do section 5 first, it uses team-a).
+**Clean up:** `kubectl delete namespace team-a` (but do section 6 first, it uses team-a).
 
 **Interview:** "How do you limit resources per namespace?"
 
 ---
 
-## 4. Pod placement
+## 5. Pod placement
 
 **Goal:** control which node each pod runs on. The **scheduler** places every new pod in two steps:
 **filter** (remove nodes where it can't run: not enough free CPU/memory, a taint it doesn't tolerate,
@@ -417,10 +662,10 @@ For a Pending pod: `kubectl describe pod <name>` and read the **Events** at the 
 
 ---
 
-## 5. RBAC: who may do what
+## 6. RBAC: who may do what
 
 **Goal:** give an identity read-only access to one namespace, then prove what it can and can't do.
-Read [`rbac/readonly.yaml`](rbac/readonly.yaml) first (it needs the `team-a` namespace from section 3).
+Read [`rbac/readonly.yaml`](rbac/readonly.yaml) first (it needs the `team-a` namespace from section 4).
 
 ```powershell
 kubectl apply -f rbac/readonly.yaml
@@ -450,11 +695,69 @@ See everything the identity may do at once:
 kubectl auth can-i --list -n team-a --as=system:serviceaccount:team-a:viewer
 ```
 
-**Interview:** "How does RBAC work?", "How do you give developers read-only access?"
+**Where are the users?** Kubernetes has **no User objects**. There's no `kubectl get users`, no user table,
+no passwords. Kubernetes only does **authorization** (what may this name do?). **Authentication** (who are
+you?) is delegated to something outside that vouches for a name and groups:
+
+| Who | How they prove who they are | Name Kubernetes sees |
+|---|---|---|
+| You, in minikube | a client certificate in `~/.kube/config`, signed by the cluster's CA | `minikube-user`, group `system:masters` (= full admin) |
+| People on AKS | Entra ID login (`az aks get-credentials` + `kubelogin`) | the Entra user, and their Entra **groups** |
+| People on EKS | AWS IAM (`aws eks update-kubeconfig`), mapped via EKS "access entries" | the IAM role/user, mapped to Kubernetes groups |
+| Pods, pipelines | a **ServiceAccount** token | `system:serviceaccount:<ns>:<name>` |
+
+ServiceAccounts are the only identities stored **in** the cluster. For people, a RoleBinding just names a user
+or group, and whoever the identity provider says has that name gets the permissions. So "giving access
+to someone" means adding them to the right **group** in Entra ID/IAM; the binding to the group is set up
+once. Check who you are: `kubectl auth whoami`.
+
+**How does the cluster know about Entra groups?** It doesn't look them up. The groups travel **inside the
+login token** (OIDC, the same JWT bearer flow as an ASP.NET Core API with `AddJwtBearer`):
+
+1. Once, at setup, the API server is told to trust one issuer: your Entra tenant's URL plus an app ID
+   (`--oidc-issuer-url`, `--oidc-client-id`, `--oidc-groups-claim=groups`). On AKS, `--enable-aad` does
+   this for you. It downloads the issuer's **public signing keys**; that's its only contact with Entra.
+2. You run kubectl. Your kubeconfig's user entry says "run `kubelogin get-token` to get credentials" (an
+   **exec plugin**). kubelogin talks to **Entra directly** from your laptop, not through the API server:
+   the first time it opens a browser (MFA, Conditional Access); after that it reuses the cached token and
+   refreshes it silently, so the browser only reappears when the refresh token expires. With
+   `kubelogin convert-kubeconfig -l azurecli` it reuses your `az login` instead; pipelines use a service
+   principal or workload identity, with no browser at all.
+3. Entra returns a signed JWT holding your user ID and a `groups` claim: the object IDs (GUIDs) of your groups.
+4. kubectl sends it with every request (`Authorization: Bearer ...`).
+5. The API server checks the signature with the public keys, plus issuer, audience and expiry. If valid it
+   believes the claims. RBAC then compares those group GUIDs with the RoleBindings' `subjects`.
+
+Consequences: removing someone from a group takes effect when their token expires (about an hour), not
+instantly. And `name:` in a Group subject must be exactly what the token carries (on AKS, the group's
+object ID, not its display name).
+EKS differs: the token is a signed AWS STS request, which the cluster verifies by calling AWS, and "access
+entries" map the IAM role to Kubernetes groups.
+
+**Log in as `viewer` yourself.** `--as` only simulates. To really use the identity, give kubectl its token:
+
+```powershell
+$token = kubectl create token viewer -n team-a --duration=1h      # short-lived token, signed by the cluster
+kubectl config set-credentials viewer --token=$token              # a "user" entry in YOUR kubeconfig
+kubectl config set-context viewer@sched --cluster=sched --user=viewer --namespace=team-a
+kubectl --context viewer@sched auth whoami     # Username: system:serviceaccount:team-a:viewer
+kubectl --context viewer@sched get pods        # allowed
+kubectl --context viewer@sched get secrets     # Error from server (Forbidden): ... cannot list resource "secrets"
+```
+
+- The token goes into a variable, never on screen: it **is** the login.
+- A kubeconfig "user" is just a set of credentials (a token, a certificate or a login plugin); a context
+  ties it to a cluster. This is how you'd hand a pipeline its own limited access.
+- Clean up: `kubectl config delete-context viewer@sched; kubectl config delete-user viewer`.
+
+**Interview:** "How does RBAC work?", "How do you give developers read-only access?" ("Kubernetes doesn't
+store users; I integrate the cluster with Entra ID/IAM and bind Roles to **groups**, so access is managed
+by group membership, not by editing the cluster. Pods and pipelines get ServiceAccounts with only what
+they need.")
 
 ---
 
-## 6. Debugging dojo
+## 7. Debugging dojo
 
 **Goal:** practise finding the root cause of a broken pod from its symptoms. This is the most valuable
 section for interviews and for real on-call.
@@ -513,7 +816,7 @@ also has a glossary explaining every field it uses. In Phase 7 you do the same w
 
 ---
 
-## 7. Cluster upgrade drill
+## 8. Cluster upgrade drill
 
 See [`upgrade.md`](upgrade.md): simulate an upgrade on minikube, practise draining nodes, and learn the
 checklist to talk through in an interview.

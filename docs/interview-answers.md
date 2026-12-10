@@ -16,6 +16,11 @@ A **static pod** is defined by a file in the kubelet's manifest folder (`/etc/ku
 Deployment (stateless, rolling updates, most apps) -> manages ReplicaSets. StatefulSet (stable names, ordered rollout, one PVC per replica: databases, Kafka). DaemonSet (one per node: log/metrics agents, CNI). Job (run to completion: migrations, batch). CronJob (scheduled Jobs: backups, reports).
 Deployment strategies: RollingUpdate (maxSurge/maxUnavailable) and Recreate; blue-green and canary via two Deployments + Service/Ingress switching or Argo Rollouts / a service mesh. *Lab: `workloads.yaml`.*
 
+**Services: what types, and how does a Service find its pods?**
+Pods get a new IP every time they're recreated; a **Service** gives them one stable name and virtual IP. It selects pods by **label**; the matching pod IPs are kept in **EndpointSlices** with a ready flag (readiness probe), and **kube-proxy** programs every node (iptables/IPVS, or the CNI with eBPF) so traffic to the Service IP goes to a ready pod. Every Service gets DNS `<name>.<namespace>.svc.cluster.local`.
+Types: **ClusterIP** (internal, default), **NodePort** (a port on every node), **LoadBalancer** (a cloud LB in front of the NodePorts), **headless** (`clusterIP: None`, DNS returns pod IPs, for StatefulSets), **ExternalName** (DNS alias). For HTTP from outside: one Ingress/Gateway in front of many ClusterIP Services.
+"No traffic to my pod": selector doesn't match the pod labels, or the pod isn't Ready, or a NetworkPolicy blocks it. Check `kubectl describe endpointslice`. *Lab: Phase 1 section 3, `services.yaml`.*
+
 **Control plane vs worker nodes, main components?**
 Control plane: **kube-apiserver** (the only entry point, authn/authz/admission, validates and persists), **etcd** (consistent key-value store of all cluster state), **kube-scheduler** (assigns pending pods to nodes: filter then score), **kube-controller-manager** (reconcile loops: ReplicaSet, Node, Job, EndpointSlice...), **cloud-controller-manager** (load balancers, routes, nodes in the cloud).
 Worker: **kubelet** (makes the pods assigned to its node run, probes, reports status), **container runtime**, **kube-proxy** (Service virtual IPs via iptables/IPVS), the **CNI** plugin (pod networking).
