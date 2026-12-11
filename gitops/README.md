@@ -72,7 +72,16 @@ users would come in through a LoadBalancer or an Ingress/Gateway with a DNS name
 ## Exercises
 
 1. **Change via Git.** Set `replicas: 3` in `apps/status-api/deployment.yaml` (and `minReplicas: 3` in the HPA, or the HPA wins: why?). Commit, push, watch Argo sync within ~60s.
-2. **Self-heal.** `kubectl -n boutique scale deploy adservice --replicas=0`. Argo reverts it. This is drift correction, the same idea as `terraform plan` + `apply`, but continuous.
+2. **Self-heal.** `kubectl -n aiops scale deploy alert-explainer --replicas=0`. Within seconds Argo CD sets it back
+   to 1 (`kubectl get deploy -n aiops -w`). This is drift correction, the same idea as `terraform plan` + `apply`,
+   but continuous.
+   Now try `kubectl -n boutique scale deploy adservice --replicas=0`: it is **not** reverted, and the app stays
+   Synced. Why? Google's manifests don't set `replicas` for adservice (check:
+   `kubectl kustomize apps/boutique | Select-String replicas` finds only loadgenerator). Argo CD only compares the
+   fields that Git declares; a field Git leaves out isn't Argo CD's business, so changing it isn't drift. That's
+   by design: it's how an HPA can own `replicas` without fighting Argo CD (leave `replicas` out of Git when an HPA
+   manages it). Put it back with `kubectl -n boutique scale deploy adservice --replicas=1`.
+   Interview line: "Self-heal only covers what's in Git. Anything you don't declare, someone else can change."
 3. **Prune.** Delete `apps/status-api/hpa-pdb.yaml` from the kustomization and push. The HPA and PDB disappear from the cluster. Put them back.
 4. **Rollback.** In the UI: status-api -> History and Rollback. Then notice auto-sync re-applies Git. The GitOps rollback is `git revert`.
 5. **Diff before merge.** `argocd app diff status-api --local gitops/apps/status-api` (install the `argocd` CLI with winget) shows what a change would do.
