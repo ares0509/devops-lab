@@ -22,7 +22,52 @@ kubectl get applications -n argocd -w
 
 First sync takes 5-10 minutes on a laptop (image pulls). `status-api` stays `Degraded` (ImagePullBackOff) until CI has published an image in Phase 5. That is expected.
 
+**If pods hang in `ContainerCreating` / `RunContainerError: context deadline exceeded` for many minutes**
+(typically the monitoring pods, which start last), check the kernel's inotify limit before anything else:
+
+```powershell
+minikube ssh "echo in use: `$(sudo find /proc/*/fd -lname 'anon_inode:inotify' 2>/dev/null | wc -l) of `$(cat /proc/sys/fs/inotify/max_user_instances)"
+minikube ssh "sudo journalctl -u containerd --no-pager | grep -c 'too many open files'"
+```
+
+containerd keeps one inotify instance per running container (to notice OOM kills), so about 40 pods use up the
+WSL2 kernel's default of 128 by themselves. New containers then can't start. Real node images ship a much higher
+limit (EKS and GKE node images set 8192). Raise it (the minikube node is a privileged container, so this sets it
+for the whole WSL2 kernel until `wsl --shutdown` or a reboot), then delete the stuck pods so they start again:
+
+```powershell
+minikube ssh "sudo sysctl -w fs.inotify.max_user_instances=8192"
+kubectl get pods -A | Select-String "ContainerCreating|RunContainerError|CreateContainerError"   # delete those pods
+```
+
+To make it permanent, put `kernelCommandLine = sysctl.fs.inotify.max_user_instances=8192` under `[wsl2]` in
+`%UserProfile%\.wslconfig` and run `wsl --shutdown` (this stops all clusters; start them again afterwards).
+Deleting a pod here isn't drift: the Deployment/DaemonSet recreates it unchanged from Git.
+
+**If the limit is already 8192 but pods still hang in `Terminating` / `ContainerCreating`** and containerd logs
+`failed to get task ... context deadline exceeded` or `failed to reserve sandbox name`, look for stuck processes:
+
+```powershell
+minikube ssh "ps -eo stat,pid,cmd | awk '`$1 ~ /^D/' | head"   # runc processes in state D = stuck in the kernel
+```
+
+State `D` ("uninterruptible sleep") is a process blocked inside a kernel call. It ignores every signal, even
+`kill -9`, and containerd waits on it forever. Restarting containerd doesn't help; only restarting the kernel
+does. So: create the `.wslconfig` above first (otherwise the limit is back to 128 after the restart), then
+`minikube stop`, `wsl --shutdown`, start Docker Desktop, `minikube start`.
+Interview angle: "A node with D-state processes is broken even when it says Ready. In the cloud you don't
+debug it: cordon, drain, let node auto-repair replace it (GKE/AKS auto-repair, EKS node health monitoring)."
+
 Open the shop: `kubectl -n boutique port-forward svc/frontend-external 8081:80` -> http://localhost:8081
+(keep that terminal open; Ctrl+C ends it).
+
+Why a port-forward: upstream, `frontend-external` is `type: LoadBalancer`, but minikube has no cloud to create a
+load balancer, so `apps/boutique/kustomization.yaml` patches it to ClusterIP (01-k8s-fundamentals section 3,
+"Who creates that load balancer?"). A ClusterIP is only reachable inside the cluster. `port-forward` builds a
+tunnel: your laptop:8081 → API server → kubelet → one frontend pod's port. It's a developer tool. It goes to a
+single pod, stops when you close the terminal, and doesn't pass through NetworkPolicies or load balancing. Real
+users would come in through a LoadBalancer or an Ingress/Gateway with a DNS name. To try that path locally: run
+`minikube addons enable ingress`, add an Ingress for `frontend` (in Git, so Argo CD applies it), and run `minikube tunnel`.
 
 ## Exercises
 

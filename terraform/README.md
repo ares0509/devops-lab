@@ -439,7 +439,7 @@ helm list -A                                                # argocd and root-ap
 kubectl get applications -n argocd                         # root + the apps it created (Phase 3 starts here)
 ```
 
-Open Argo CD: `kubectl -n argocd port-forward svc/argocd-server 8080:80`, browse http://localhost:8080, user `admin`, password:
+Open Argo CD: `kubectl -n argocd port-forward svc/argocd-server 8080:80`, browse http://localhost:8080, user `admin`, password: xvuFp3ZA6reQ3vgj
 
 ```powershell
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | % { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)) }

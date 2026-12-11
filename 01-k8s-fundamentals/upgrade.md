@@ -44,10 +44,10 @@ so the 3-node `sched` cluster can use up the shared pool and leave the new node'
 ```powershell
 minikube stop -p sched                     # simplest: free the pool (and the RAM)
 # or raise the shared kernel limit (lasts until `wsl --shutdown` or reboot):
-wsl -u root sysctl -w fs.inotify.max_user_instances=1024
+wsl -u root sysctl -w fs.inotify.max_user_instances=8192
 ```
 
-To make the higher limit permanent, add `kernelCommandLine = sysctl.fs.inotify.max_user_instances=1024` under
+To make the higher limit permanent, add `kernelCommandLine = sysctl.fs.inotify.max_user_instances=8192` under
 `[wsl2]` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. Afterwards `minikube delete -p upg` and start again: the
 failed attempt leaves a half-built cluster behind. Interview angle: containers are not VMs. They share the host
 kernel, so kernel-wide limits (inotify, PIDs, conntrack) are shared between all of them. This is the same reason
