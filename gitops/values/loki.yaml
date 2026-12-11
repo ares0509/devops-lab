@@ -35,4 +35,7 @@ chunksCache: { enabled: false }
 resultsCache: { enabled: false }
 lokiCanary: { enabled: false }
 test: { enabled: false }
-minio: { enabled: false }
+# No "minio:" key any more. Chart 22.0.0 (a new MAJOR version, picked up automatically by targetRevision "*")
+# removed the bundled MinIO and has a strict values schema: an unknown key fails the whole render
+# ("additional properties 'minio' not allowed"), and Argo CD shows sync status Unknown / ComparisonError.
+# That's exactly why prod pins chart versions and upgrades them in a reviewed PR.
