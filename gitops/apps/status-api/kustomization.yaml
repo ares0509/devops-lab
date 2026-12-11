@@ -1,15 +1,15 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: status-api      # created by Terraform with PSA "restricted"
+namespace: status-api
 resources:
-  - deployment.yaml
-  - service.yaml
-  - hpa-pdb.yaml
-  - servicemonitor.yaml
-  - prometheusrule.yaml
-  - dashboard.yaml
+- deployment.yaml
+- service.yaml
+- hpa-pdb.yaml
+- servicemonitor.yaml
+- prometheusrule.yaml
+- dashboard.yaml
 # CI rewrites newTag on every successful build of main (see .github/workflows/status-api.yaml).
 images:
-  - name: status-api
-    newName: ghcr.io/ares0509/status-api
-    newTag: latest
+- name: status-api
+  newName: ghcr.io/ares0509/status-api
+  newTag: sha-474e41d
