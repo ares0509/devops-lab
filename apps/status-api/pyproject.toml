@@ -1,0 +1,9 @@
+# Tool settings for this service (like a .csproj's settings for dotnet test / analyzers).
+
+[tool.pytest.ini_options]
+# Put this folder (apps/status-api) on Python's import path, so tests can `from app.main import app`.
+# Why it's needed: the `pytest` command does NOT add the current folder to the import path. It adds the
+# test file's own folder (tests/), where there is no `app` package -> "ModuleNotFoundError: No module named 'app'".
+# (`python -m pytest` would add the current folder, but CI runs plain `pytest`; this makes both work the same.)
+pythonpath = ["."]
+testpaths = ["tests"]
