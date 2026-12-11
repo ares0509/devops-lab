@@ -1,3 +1,4 @@
-fastapi==0.115.*
+# 0.115 capped starlette < 0.47, which has 3 HIGH CVEs (Trivy gate failed). 0.167 pulls starlette 1.10.
+fastapi==0.167.*
 uvicorn==0.34.*
 prometheus-client==0.21.*
