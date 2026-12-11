@@ -4,6 +4,7 @@ namespace: status-api      # created by Terraform with PSA "restricted"
 resources:
   - deployment.yaml
   - service.yaml
+  - hpa-pdb.yaml
   - servicemonitor.yaml
   - prometheusrule.yaml
   - dashboard.yaml
