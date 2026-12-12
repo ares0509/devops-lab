@@ -88,7 +88,7 @@ status-api /metrics -> Prometheus scrapes -> rule evaluates -> Pending -> (for: 
 - **Bonus: logs.** Grafana → Explore → Loki: `{namespace="status-api"} | json`. For `errors` you see the 500s;
   for `leak`, `kubectl -n status-api describe pod <pod>` shows `Last State: Terminated, Reason: OOMKilled`.
 
-Rough timeline for `latency` (40 requests × 800ms ≈ 32s of traffic):
+Rough timeline for `latency` (150 requests × 800ms ≈ 2 min of traffic):
 
 | t        | What happens |
 |----------|--------------|
@@ -96,10 +96,14 @@ Rough timeline for `latency` (40 requests × 800ms ≈ 32s of traffic):
 | ~0:30    | Grafana p95 jumps; the alert turns Pending at the next scrape + rule evaluation (each every 30s) |
 | ~1:30    | Firing (Pending for 1m) |
 | ~2:00    | visible in Alertmanager (group_wait 30s), then sent to alert-explainer |
-| ~2:30–3:00 | resolves: the slow requests age out of the 2m `rate()` window |
+| ~2:00    | script ends |
+| ~4:00    | resolves: the slow requests age out of the 2m `rate()` window |
 
 The alert keeps firing after the traffic stops because the rule looks back 2 minutes. That's also why it resolves late.
-Too slow for you to see it? Run the script twice in a row.
+
+**Prometheus Alerts and Alertmanager show only the CURRENT state; Grafana shows history.** If you look after it
+resolved, the graph still shows the spike but the alert says Inactive. The alert's history is a metric:
+`ALERTS{alertname="StatusApiHighLatency"}` in Prometheus → Graph shows when it was pending and firing.
 
 **4. Logs.** Grafana -> Explore -> Loki:
 

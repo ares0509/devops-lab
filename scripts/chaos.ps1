@@ -94,11 +94,14 @@ switch ($Scenario) {
   "bad-image"  { kubectl -n boutique set image deploy/currencyservice server=us-central1-docker.pkg.dev/google-samples/microservices-demo/currencyservice:does-not-exist }
 
   # SIMULATES: a slow dependency or a slow DB query.
-  # EXPECT: 40 requests x 800ms. StatusApiHighLatency fires when p95 > 500ms (2m window) for 1m.
-  #   Watch it go Inactive -> Pending -> Firing in Prometheus/Alertmanager, then alert-explainer's summary.
+  # EXPECT: 150 requests x 800ms = about 2 minutes of slow traffic. StatusApiHighLatency fires when
+  #   p95 > 500ms (2m window) for 1m: Pending after ~30s, Firing after ~1.5 min, resolved ~2 min after the
+  #   script ends. Watch Inactive -> Pending -> Firing in Prometheus/Alertmanager WHILE it runs: those pages
+  #   show only the current state. Missed it? `ALERTS{alertname="StatusApiHighLatency"}` in Prometheus
+  #   Graph shows the alert's history (that's how you build a postmortem timeline).
   # LEARN: RED metrics (Rate, Errors, Duration); latency must come from a histogram (p95) because
   #   an average hides the slow tail; `for:` stops a single slow request from paging anyone.
-  "latency"    { Invoke-StatusApi { 1..40 | ForEach-Object { try { Invoke-RestMethod "http://localhost:18080/work?ms=800" | Out-Null } catch {} } } }
+  "latency"    { Invoke-StatusApi { 1..150 | ForEach-Object { try { Invoke-RestMethod "http://localhost:18080/work?ms=800" | Out-Null } catch {} } } }
 
   # SIMULATES: a bad release or a failing downstream returning 5xx.
   # EXPECT: StatusApiHighErrorRate fires (error ratio > 5% over 2m, for 1m). The 2m rate window keeps

@@ -13,6 +13,9 @@
   anti-affinity rules`; ReplicaSet `loki-gateway-d4d4685d4` (rev 2) stayed at 0 Ready while `loki-gateway-796c757cf` (rev 1) stayed at 1.
 - **Fix:** `gitops/values/loki.yaml`: gateway anti-affinity switched from `required` to `preferred`. Because Helm
   deep-merges values, the default `required...` key is set to `null` to delete it. Verified with `helm template` before pushing.
+  That alone did NOT unstick it: anti-affinity is checked both ways, and the OLD pod still carried the hard rule
+  (`didn't satisfy existing pods anti-affinity rules`). The old pod had to be deleted once by hand so the new
+  pod could take the node; after that no hard rule is left and future rollouts surge normally.
 - **Follow-ups:**
   - Pin chart versions in `gitops/argocd-apps/*.yaml` instead of `"*"` (second surprise from an
     automatic chart upgrade, after the removed `minio` key).

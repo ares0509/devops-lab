@@ -45,6 +45,8 @@ test: { enabled: false }
 # `preferred` = the scheduler still spreads pods across nodes when it can, but may co-locate when it can't.
 # The same deadlock hits real clusters when replicas = number of nodes: a surge pod has nowhere to go.
 # Fix there: a spare node, maxSurge 0 / maxUnavailable 1, or soft anti-affinity like this.
+# Gotcha when switching: required anti-affinity is enforced BOTH ways, so a still-running old pod with the hard
+# rule blocks the new soft pod ("didn't satisfy existing pods anti-affinity rules"). Delete the old pod once.
 gateway:
   affinity:
     podAntiAffinity:

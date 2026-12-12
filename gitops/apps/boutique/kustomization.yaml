@@ -20,6 +20,13 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: COLLECTOR_SERVICE_ADDR, value: "alloy.monitoring.svc.cluster.local:4317" }
+      # Name each service in traces. Without it the OTel SDKs fall back to "unknown_service" or
+      # "unknown_service:<binary>", and several Go services whose binary is called "server" collapse into one.
+      # OTEL_SERVICE_NAME is the standard variable every OTel SDK reads. The downward API (fieldRef) fills it
+      # from the pod's own `app` label, so one patch names all 9 services correctly.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: OTEL_SERVICE_NAME, valueFrom: { fieldRef: { fieldPath: "metadata.labels['app']" } } }
   # LoadBalancer is pointless on minikube without `minikube tunnel`. Use ClusterIP + port-forward.
   - target: { kind: Service, name: frontend-external }
     patch: |-
