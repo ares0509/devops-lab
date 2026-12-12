@@ -39,9 +39,18 @@ function Invoke-StatusApi($calls) {
   # Sends traffic to status-api through a temporary port-forward, so the drill needs no Ingress.
   # Note: port-forward to a Service picks ONE pod and sticks to it. All traffic hits a single
   # replica, which is why only one pod misbehaves in the leak scenario while the other stays healthy.
+  # If 18080 is already listening (your own port-forward from docs/observability.md), reuse it: a second
+  # port-forward on the same port fails at once with "address already in use".
+  if (Get-NetTCPConnection -LocalPort 18080 -State Listen -ErrorAction SilentlyContinue) {
+    Write-Host "Reusing the existing listener on localhost:18080" -ForegroundColor DarkGray
+    & $calls; return
+  }
   $pf = Start-Process kubectl -ArgumentList "-n status-api port-forward svc/status-api 18080:80" -PassThru -WindowStyle Hidden
   Start-Sleep 3   # give the tunnel time to open before the first request
-  try { & $calls } finally { Stop-Process $pf.Id }
+  if ($pf.HasExited) { Write-Host "port-forward to status-api failed (pods not Running?)" -ForegroundColor Red; exit 1 }
+  # -ErrorAction SilentlyContinue: in the leak scenario the pod gets OOMKilled, the tunnel dies with it,
+  # and there is no process left to stop.
+  try { & $calls } finally { Stop-Process $pf.Id -ErrorAction SilentlyContinue }
 }
 
 switch ($Scenario) {
@@ -56,14 +65,22 @@ switch ($Scenario) {
   "kill-redis" { 1..6 | ForEach-Object { kubectl -n boutique delete pod -l app=redis-cart --wait=false; Start-Sleep 10 } }
 
   # SIMULATES: someone (or a bad script) runs `kubectl scale` by hand during an incident.
-  # EXPECT: probably NOT undone. selfHeal only reverts fields that are in the desired state, and the
-  #   upstream boutique Deployments don't set `replicas`. Argo CD sees no drift, the app stays
-  #   Synced and Healthy (a 0-replica Deployment counts as healthy), and product pages fail.
-  #   Check what YOUR Argo CD does: this is the question the scenario asks.
+  # EXPECT (without a replicas patch): NOT undone. selfHeal only reverts fields that are in the desired
+  #   state, and the upstream boutique Deployments don't set `replicas`. Argo CD sees no drift, the app
+  #   stays Synced and Healthy (a 0-replica Deployment counts as healthy), and product pages fail.
+  # EXPECT (with the replicas patch in gitops/apps/boutique/kustomization.yaml): the app goes OutOfSync
+  #   within seconds (the controller WATCHES the cluster, no Git poll or webhook involved) and selfHeal
+  #   scales back to 2. Run the scenario twice in a few minutes and the second revert is SLOW: Argo CD
+  #   backs off repeated self-heals to the same Git revision (exponential: 2s, x3 each time, capped at
+  #   about 5 min). The controller log says it plainly:
+  #     "Skipping auto-sync: already attempted sync to [<sha>] ... (retrying in 2m25s)"
+  #   The backoff exists so Argo CD doesn't hot-loop against another controller that keeps changing the
+  #   same field (an HPA, a mutating webhook, an operator). Health stays "Healthy" at 0 replicas meanwhile.
   # LEARN: GitOps only protects what you declared. Declare replicas (or an HPA) for anything you want
   #   enforced, and alert on user-facing symptoms (frontend errors), never on "Argo says green".
-  # UNDO: kubectl -n boutique scale deploy productcatalogservice --replicas=1
-  #   (proper fix: add a replicas patch in gitops/apps/boutique/kustomization.yaml)
+  #   selfHeal is a safety net with backoff, not an instant guarantee.
+  # UNDO: nothing if the patch is in Git (wait for the backoff, or press SYNC in the UI to skip it).
+  #   Without the patch: kubectl -n boutique scale deploy productcatalogservice --replicas=1
   "scale-zero" { kubectl -n boutique scale deploy productcatalogservice --replicas=0 }
 
   # SIMULATES: a deploy with a typo'd or never-pushed image tag.

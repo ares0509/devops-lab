@@ -35,6 +35,31 @@ chunksCache: { enabled: false }
 resultsCache: { enabled: false }
 lokiCanary: { enabled: false }
 test: { enabled: false }
+
+# Gateway (nginx in front of Loki): soft anti-affinity instead of the chart's HARD default.
+# Incident 2026-12-11: chart 22.0.1 bumped a sidecar image, so the gateway Deployment rolled out. With 1 replica,
+# RollingUpdate 25%/25% means maxSurge 1 / maxUnavailable 0: start the NEW pod first, delete the old one after.
+# But the default `requiredDuringScheduling` anti-affinity says "never two gateway pods on one node", and
+# minikube has one node, so the new pod stayed Pending forever and the old one was never removed: a deadlock.
+# Alerts: KubePodNotReady + KubeDeploymentRolloutStuck. Nothing was down (the old pod kept serving).
+# `preferred` = the scheduler still spreads pods across nodes when it can, but may co-locate when it can't.
+# The same deadlock hits real clusters when replicas = number of nodes: a surge pod has nowhere to go.
+# Fix there: a spare node, maxSurge 0 / maxUnavailable 1, or soft anti-affinity like this.
+gateway:
+  affinity:
+    podAntiAffinity:
+      # Helm DEEP-MERGES our values into the chart's defaults, so adding `preferred...` alone would keep the
+      # default `required...` too. `null` is how you delete a default key in a Helm values file.
+      requiredDuringSchedulingIgnoredDuringExecution: null
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: gateway
+                app.kubernetes.io/name: '{{ include "loki.name" . }}'
+                app.kubernetes.io/instance: '{{ .Release.Name }}'
+            topologyKey: kubernetes.io/hostname
 # No "minio:" key any more. Chart 22.0.0 (a new MAJOR version, picked up automatically by targetRevision "*")
 # removed the bundled MinIO and has a strict values schema: an unknown key fails the whole render
 # ("additional properties 'minio' not allowed"), and Argo CD shows sync status Unknown / ComparisonError.

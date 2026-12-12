@@ -54,9 +54,52 @@ kubectl -n status-api port-forward svc/status-api 18080:80
 1..500 | % { Invoke-RestMethod "http://localhost:18080/work?ms=$(Get-Random -Max 200)" | Out-Null }
 ```
 
-**3. Fire alerts.** `.\scripts\chaos.ps1 -Scenario errors`, then `latency`, then `leak`. Watch:
-Prometheus -> Alerts (pending -> firing after `for: 1m`), Alertmanager UI, and in Phase 7 the LLM triage note.
+**3. Fire alerts.** `.\scripts\chaos.ps1 -Scenario errors`, then `latency`, then `leak`.
 Why `for: 1m`? To avoid paging on a single bad scrape. Why alert on error ratio instead of CPU? Users feel errors, not CPU.
+
+An alert travels through four places. Open one tab for each, in pipeline order, before you run the script.
+The script opens its own port-forward to status-api (`Invoke-StatusApi`), so you don't need one for that.
+
+```
+status-api /metrics -> Prometheus scrapes -> rule evaluates -> Pending -> (for: 1m) -> Firing
+  -> Alertmanager (group_wait 30s) -> webhook -> alert-explainer triage note
+```
+
+| # | Where | URL | What you see |
+|---|-------|-----|--------------|
+| 1 | Grafana dashboard | `localhost:3000` → "status-api (RED)" | the symptom: p95 line jumps to ~0.8s |
+| 2 | Prometheus alerts | `localhost:9090/alerts` | Inactive → Pending → Firing |
+| 3 | Alertmanager | `localhost:9093` | the alert as a notification, grouped |
+| 4 | alert-explainer | `localhost:8090` | the LLM triage note (Phase 7) |
+
+- **1. Grafana.** Set the time range to "Last 15 minutes" and refresh to 10s (top right).
+  - `latency`: the p95/p99 lines in **Duration** jump while p50 jumps too, since every request is slow.
+  - `errors`: the **Errors** panel climbs to ~0.4.
+  - `leak`: one pod's line in **Saturation** climbs toward the limit line, then drops when it is OOMKilled.
+- **2. Prometheus → Alerts.** Expand `status-api.rules`. Pending (yellow) means the expression is true but `for:` has not
+  passed yet; Firing (red) means it was true for 1m and was sent on. Click the alert to see the live `$value`.
+  To see the number behind it, query the recording rule in Graph: `status_api:latency_p95:rate2m` or
+  `status_api:error_ratio:rate2m`.
+- **3. Alertmanager.** The alert appears about 30s after it fires (`group_wait`: Alertmanager waits to batch
+  alerts that fire together into one notification). Here you could also add a **silence**, which is what on-call
+  does during planned work.
+- **4. alert-explainer.** `kubectl -n aiops port-forward svc/alert-explainer 8090:8080`, then open the page. It
+  needs Ollama running on the Windows host (Phase 7); without it the note says the LLM call failed.
+- **Bonus: logs.** Grafana → Explore → Loki: `{namespace="status-api"} | json`. For `errors` you see the 500s;
+  for `leak`, `kubectl -n status-api describe pod <pod>` shows `Last State: Terminated, Reason: OOMKilled`.
+
+Rough timeline for `latency` (40 requests × 800ms ≈ 32s of traffic):
+
+| t        | What happens |
+|----------|--------------|
+| 0:00     | script starts sending slow requests |
+| ~0:30    | Grafana p95 jumps; the alert turns Pending at the next scrape + rule evaluation (each every 30s) |
+| ~1:30    | Firing (Pending for 1m) |
+| ~2:00    | visible in Alertmanager (group_wait 30s), then sent to alert-explainer |
+| ~2:30–3:00 | resolves: the slow requests age out of the 2m `rate()` window |
+
+The alert keeps firing after the traffic stops because the rule looks back 2 minutes. That's also why it resolves late.
+Too slow for you to see it? Run the script twice in a row.
 
 **4. Logs.** Grafana -> Explore -> Loki:
 
