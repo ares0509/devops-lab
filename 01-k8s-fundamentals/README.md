@@ -571,12 +571,19 @@ readiness probe fails: check `kubectl describe endpointslice`)
 **Four things, two levels.** Requests and limits are numbers **each container** declares about itself. Quota and
 LimitRange are **admin rules** about those numbers:
 
-| | What it is | Who writes it | Analogy: an office building |
-|---|---|---|---|
-| **request** | the amount reserved for the container. The scheduler uses it to pick a node; it's guaranteed | the app team, in the pod spec | desks you **book**. The building places you on a floor with enough free bookings |
-| **limit** | the hard ceiling at runtime. Over the CPU limit = slowed down; over the memory limit = killed (OOMKilled) | the app team, in the pod spec | the most desks you may **spread into** if they're free. Take more and you're thrown out |
-| **ResourceQuota** | a ceiling on the **sum** of all requests/limits in the namespace | the platform/admin team | the **department's total budget**: 10 desks for everyone together |
-| **LimitRange** | rules **per container**: max/min, plus **defaults** for containers that state nothing | the platform/admin team | **per-person rules**: nobody books more than 2 desks; say nothing and you get 1 |
+|                   | What it is                                                | Who writes it        |
+|-------------------|-----------------------------------------------------------|----------------------|
+| **request**       | amount reserved; the scheduler uses it; guaranteed        | app team, pod spec   |
+| **limit**         | hard ceiling at runtime: CPU over = slowed, memory over = OOMKilled | app team, pod spec |
+| **ResourceQuota** | ceiling on the **sum** of requests/limits in a namespace  | platform/admin team  |
+| **LimitRange**    | rules **per container**: min/max, plus **defaults**       | platform/admin team  |
+
+The same four as an office building:
+
+- **request** = desks you **book**. The building places you on a floor with enough free bookings.
+- **limit** = the most desks you may **spread into** if they're free. Take more and you're thrown out.
+- **ResourceQuota** = the **department's total budget**: 10 desks for everyone together.
+- **LimitRange** = **per-person rules**: nobody books more than 2 desks; say nothing and you get 1.
 
 Order of checks when a pod is created: LimitRange fills in missing values and checks each container,
 then the quota adds the pod to the namespace's running total, then the scheduler finds a node with enough
@@ -639,13 +646,19 @@ A pod no node passes the filter for stays **Pending**, and `kubectl describe pod
 Work through the files in order. **Each file starts with numbered steps**, including the extra commands
 (taint, label, cordon, drain) and how to clean up.
 
-| File | Rule | Direction | Use case |
-|---|---|---|---|
-| [`01-taint-toleration.yaml`](scheduling/01-taint-toleration.yaml) | Taint on a node, toleration on a pod | node repels pods | dedicated nodes (GPU, system) |
-| [`02-node-affinity.yaml`](scheduling/02-node-affinity.yaml) | nodeSelector / nodeAffinity | pod is pulled to nodes with labels | SSD, VM size, zone |
-| [`03-pod-anti-affinity.yaml`](scheduling/03-pod-anti-affinity.yaml) | podAntiAffinity / podAffinity | pods relative to other pods | replicas on different nodes |
-| [`04-topology-spread.yaml`](scheduling/04-topology-spread.yaml) | topologySpreadConstraints | even spread over nodes or zones | high availability across zones |
-| [`05-pdb.yaml`](scheduling/05-pdb.yaml) | PodDisruptionBudget | limits voluntary evictions | safe node drains and upgrades |
+| File       | Rule                                 | Direction                       | Use case                     |
+|------------|--------------------------------------|---------------------------------|------------------------------|
+| [01][s01]  | taint on a node, toleration on a pod | node repels pods                | dedicated nodes (GPU, system) |
+| [02][s02]  | nodeSelector / nodeAffinity          | pod is pulled to labelled nodes | SSD, VM size, zone           |
+| [03][s03]  | podAntiAffinity / podAffinity        | pods relative to other pods     | replicas on different nodes  |
+| [04][s04]  | topologySpreadConstraints            | even spread over nodes or zones | high availability            |
+| [05][s05]  | PodDisruptionBudget                  | limits voluntary evictions      | safe node drains and upgrades |
+
+[s01]: scheduling/01-taint-toleration.yaml
+[s02]: scheduling/02-node-affinity.yaml
+[s03]: scheduling/03-pod-anti-affinity.yaml
+[s04]: scheduling/04-topology-spread.yaml
+[s05]: scheduling/05-pdb.yaml
 
 ```powershell
 kubectl apply -f scheduling/01-taint-toleration.yaml      # do the taint from the file's steps first
@@ -796,16 +809,16 @@ loop below and write down the root cause before you check the answers.
 
 **What the STATUS column usually means:**
 
-| STATUS | Usually means | Look at |
-|---|---|---|
-| `Pending` | No node was chosen: not enough resources, or a placement rule doesn't match | `describe` → Events (scheduler message) |
-| `ErrImagePull` / `ImagePullBackOff` | The image can't be downloaded: wrong name/tag, or no access to the registry | `describe` → Events |
-| `CreateContainerConfigError` | Something the container needs doesn't exist: a ConfigMap or Secret | `describe` → Events |
-| `CrashLoopBackOff` | The app starts and exits, over and over (Kubernetes waits longer between each retry) | `logs --previous`, Last State, exit code |
-| `OOMKilled` (in Last State) | Used more memory than its limit; exit code 137 | `describe` → Last State, `top` |
-| `Running`, READY `0/1` | Running but the readiness probe fails: gets no traffic | `describe` → Readiness, Events |
-| `Running`, RESTARTS climbing | The liveness probe fails, so the kubelet keeps restarting it | `describe` → Liveness, Events |
-| `Running`, `1/1`, but requests fail | Nothing is wrong with the pod; look at the Service | `get endpointslices` |
+| STATUS                          | Usually means                                         | Look at                  |
+|---------------------------------|-------------------------------------------------------|--------------------------|
+| `Pending`                       | no node chosen: too few resources, or a rule mismatch | `describe` → Events      |
+| `ErrImagePull`/`ImagePullBackOff` | image can't be downloaded: wrong name/tag, no registry access | `describe` → Events |
+| `CreateContainerConfigError`    | a ConfigMap or Secret it needs doesn't exist          | `describe` → Events      |
+| `CrashLoopBackOff`              | starts and exits, over and over (longer wait each retry) | `logs --previous`, exit code |
+| `OOMKilled` (in Last State)     | used more memory than its limit; exit code 137        | `describe` → Last State, `top` |
+| `Running`, READY `0/1`          | readiness probe fails: gets no traffic                | `describe` → Readiness   |
+| `Running`, RESTARTS climbing    | liveness probe fails: kubelet keeps restarting it     | `describe` → Liveness    |
+| `Running` `1/1`, requests fail  | the pod is fine; look at the Service                  | `get endpointslices`     |
 
 The answers are at the bottom of [`debugging/broken.yaml`](debugging/broken.yaml). The top of that file
 also has a glossary explaining every field it uses. In Phase 7 you do the same with `k8sgpt` and compare.

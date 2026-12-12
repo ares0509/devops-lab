@@ -26,3 +26,15 @@ patches:
       - op: replace
         path: /spec/type
         value: ClusterIP
+  # Declare replicas so Argo CD selfHeal enforces them (scripts/chaos.ps1 scale-zero).
+  # Upstream sets no `replicas`, so Git declared nothing and a manual `kubectl scale` was not drift.
+  # `add`, not `replace`: RFC 6902 `replace` needs the path to exist already; `add` creates it or
+  # overwrites it, so the patch keeps working if upstream adds or removes the field later.
+  # (Don't do this for a Deployment that has an HPA: the HPA owns replicas then.)
+  - target:
+      kind: Deployment
+      name: productcatalogservice
+    patch: |-
+      - op: add
+        path: /spec/replicas
+        value: 2

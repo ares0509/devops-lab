@@ -1,0 +1,14 @@
+# Strategic merge patch for the Deployment. Lists of containers are merged BY NAME ("status-api"), so you only
+# write the container you change and only its changed fields. Probes, securityContext, image... stay from the base.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: status-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: status-api
+          resources:
+            requests: { cpu: 200m, memory: 128Mi }   # sized from real usage (Prometheus: container_cpu_usage_seconds_total)
+            limits: { memory: 512Mi }               # no explicit CPU limit, same as the base (see deployment.yaml)

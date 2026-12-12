@@ -73,11 +73,14 @@ data stays on your machine. Exercise: add a "similar past incidents" section by 
 
 This repo is set up for Claude Code (install instructions: docs.claude.com, Claude Code section):
 
-| File | Concept | What it does |
-|---|---|---|
-| [`CLAUDE.md`](../CLAUDE.md) | **Instructions** (project memory) | Loaded every session: repo layout, conventions, "change Git, not the cluster", never print secrets |
-| [`.claude/skills/k8s-incident/SKILL.md`](../.claude/skills/k8s-incident/SKILL.md) | **Skill** | A reusable procedure Claude loads when relevant: the incident triage loop, read-only first, postmortem template |
-| [`.claude/hooks/guard_kubectl.py`](../.claude/hooks/guard_kubectl.py) + [`.claude/settings.json`](../.claude/settings.json) | **Hook** | Deterministic code that runs before every shell command Claude wants to execute and **blocks** destructive kubectl/terraform/helm. Also pre-approves read-only kubectl so triage is fast. |
+- **Instructions** (project memory): [`CLAUDE.md`](../CLAUDE.md).
+  Loaded every session: repo layout, conventions, "change Git, not the cluster", never print secrets.
+- **Skill**: [`.claude/skills/k8s-incident/SKILL.md`](../.claude/skills/k8s-incident/SKILL.md).
+  A reusable procedure Claude loads when relevant: the incident triage loop, read-only first, postmortem template.
+- **Hook**: [`.claude/hooks/guard_kubectl.py`](../.claude/hooks/guard_kubectl.py) +
+  [`.claude/settings.json`](../.claude/settings.json).
+  Deterministic code that runs before every shell command Claude wants to execute and **blocks** destructive
+  kubectl/terraform/helm. It also pre-approves read-only kubectl, so triage is fast.
 
 Try it:
 

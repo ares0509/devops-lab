@@ -196,12 +196,21 @@ In the cloud the default today is **replace**: nodes are cattle, not pets. It is
 never patch a running container, you ship a new image and replace it. Here the "image" is the node OS image
 (AKS node image, EKS AMI), with the new kubelet already baked in.
 
-| | Replace (surge / blue-green) | In place (what option B did) |
-|---|---|---|
-| How | new node with new version joins, old one is drained and deleted | drain, swap binaries, restart kubelet, uncordon |
-| Why pick it | every node starts from a known, tested image: no leftover drift. OS patches come along for free. Rollback = stop and keep the old nodes | no spare capacity needed, node keeps its local disks and IP |
-| Cost | extra nodes during the upgrade (VM quota, IPs in the subnet) | each node is a "pet" with its own history; a failed half-upgrade leaves you repairing a node |
-| Where | AKS (`--max-surge`), EKS managed node groups, GKE surge or blue-green, Karpenter (replaces "drifted" nodes automatically) | bare metal / on-prem kubeadm (you can't conjure a new physical server), edge, labs |
+**Replace (surge / blue-green)**
+
+- **How:** a new node with the new version joins, then the old one is drained and deleted.
+- **Why pick it:** every node starts from a known, tested image, so there's no leftover drift. OS patches come
+  along for free. Rollback = stop and keep the old nodes.
+- **Cost:** extra nodes during the upgrade (VM quota, IPs in the subnet).
+- **Where:** AKS (`--max-surge`), EKS managed node groups, GKE surge or blue-green, Karpenter (replaces "drifted"
+  nodes automatically).
+
+**In place (what option B did)**
+
+- **How:** drain, swap binaries, restart kubelet, uncordon.
+- **Why pick it:** no spare capacity needed; the node keeps its local disks and IP.
+- **Cost:** each node is a "pet" with its own history; a failed half-upgrade leaves you repairing a node.
+- **Where:** bare metal / on-prem kubeadm (you can't conjure a new physical server), edge, labs.
 
 What is still upgraded in place: the **control plane** on managed clusters (the provider does it, you only see the
 version change). Both ways need the same thing from your workloads: replicas >= 2, PDBs, readiness probes, no bare

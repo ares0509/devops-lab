@@ -287,16 +287,27 @@ How to protect it:
 
 ### The commands
 
-| Command | What it does |
-|---|---|
-| `terraform init` | Once per folder (and after changing providers/modules/backend). Downloads the providers into `.terraform/`, connects the backend, writes `.terraform.lock.hcl` (exact provider versions + checksums; **commit it**, like `packages.lock.json`) |
-| `terraform fmt` | Formats the code (like `dotnet format`) |
-| `terraform validate` | Syntax and type check, no API calls |
-| `terraform plan` | Reads state, refreshes from the API, compares with the code, prints the change list: `+` create, `~` update in place, `-/+` destroy and recreate, `-` destroy. **Changes nothing.** |
-| `terraform apply` | Makes a fresh plan, asks `yes`, executes it in graph order, writes state after each resource. `terraform apply tfplan` runs a saved plan exactly (what pipelines do: plan in one step, approve, apply that same file) |
-| `terraform state list` / `state show <address>` | What Terraform manages / one object's recorded attributes |
-| `terraform output` | Prints the outputs |
-| `terraform destroy` | Deletes everything in this state |
+| Command                       | What it does                                              |
+|-------------------------------|-----------------------------------------------------------|
+| `terraform init`              | downloads providers, connects the backend, writes the lock file |
+| `terraform fmt`               | formats the code (like `dotnet format`)                   |
+| `terraform validate`          | syntax and type check, no API calls                       |
+| `terraform plan`              | shows what would change. **Changes nothing**              |
+| `terraform apply`             | plans again, asks `yes`, makes the changes, writes state  |
+| `terraform state list`        | what Terraform manages                                    |
+| `terraform state show <addr>` | one object's recorded attributes                          |
+| `terraform output`            | prints the outputs                                        |
+| `terraform destroy`           | deletes everything in this state                          |
+
+More on the three you'll use most:
+
+- **init:** run it once per folder, and again after changing providers, modules or the backend. Providers go into
+  `.terraform/`. The lock file `.terraform.lock.hcl` pins exact provider versions + checksums: **commit it**, like
+  `packages.lock.json`.
+- **plan:** reads state, refreshes it from the API, compares with the code, and prints the change list:
+  `+` create, `~` update in place, `-/+` destroy and recreate, `-` destroy.
+- **apply:** executes in graph order and writes state after each resource. `terraform apply tfplan` runs a
+  **saved** plan exactly. That's what pipelines do: plan in one step, approve, apply that same file.
 
 ### Version constraints
 
@@ -311,12 +322,16 @@ you until then, but `~>` states the intent.
 Argo CD is not one YAML file. It's about 30 Kubernetes objects (Deployments, Services, ConfigMaps, RBAC, CRDs).
 Nobody writes those by hand; you install a **Helm chart**.
 
-| Helm | NuGet analogy |
-|---|---|
-| **chart**: a package of templated Kubernetes YAML (`argo-cd`) | a NuGet package |
-| **repository**: a URL where charts are published (`https://argoproj.github.io/argo-helm`) | a package feed (nuget.org) |
-| **values**: the chart's settings. Defaults come with the chart; you override some in your own YAML file | `appsettings.json` with your overrides on top |
-| **release**: one installed copy of a chart in a cluster, with a name (`argocd`). Helm remembers what it installed, so upgrades and uninstalls are clean | an installed instance |
+| Helm           | What it is                                              | NuGet analogy           |
+|----------------|---------------------------------------------------------|-------------------------|
+| **chart**      | a package of templated Kubernetes YAML (`argo-cd`)      | a NuGet package         |
+| **repository** | a URL where charts are published                        | a package feed          |
+| **values**     | the chart's settings: its defaults + your overrides     | `appsettings.json`      |
+| **release**    | one installed copy of a chart, with a name (`argocd`)   | an installed instance   |
+
+- The repository here is `https://argoproj.github.io/argo-helm` (like nuget.org).
+- Values: the defaults come with the chart; you override some of them in your own YAML file.
+- Release: Helm remembers what it installed under that name, so upgrades and uninstalls are clean.
 
 `resource "helm_release"` in Terraform = Terraform runs `helm upgrade --install` for you and keeps the release in
 its state. You don't need the `helm` CLI for Terraform to work; the provider has Helm built in. The CLI is useful
@@ -451,17 +466,17 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 
 A typical Azure repo (like `ShopCore.Infrastructure.Terraform`) uses **the same concepts**. Only the target is different:
 
-| | Azure repo (ShopCore) | This lab |
-|---|---|---|
-| Root module | `src/environments/test/` | `terraform/envs/local/` |
-| Child modules | `src/modules/*`, mostly one Azure resource each | `modules/team-namespace/`: 4 resources that form one "tenant" |
-| Provider | `azurerm` → Azure Resource Manager | `kubernetes` + `helm` → the cluster's API server |
-| Authentication | `az login` / service principal | kubeconfig context `minikube` |
-| Backend | `azurerm`: blob in a Storage Account created by hand first | `kubernetes`: Secret in the cluster, which exists first |
-| What it creates | the infrastructure itself: resource group, VNet, APIM, Container Apps, PostgreSQL | objects inside an existing cluster: namespaces, quotas, RBAC, Argo CD |
-| Similar things | separate module call per service (order, punchout, erp container apps) | ONE module call with `for_each` over a map |
-| App deployments | Terraform defines the Container Apps including their image | Terraform stops at Argo CD; Git + Argo CD deploy apps |
-| Secrets | `sensitive` variables, passed in by the pipeline | none in Terraform (Sealed Secrets in Git, Phase 6) |
+|                 | Azure repo (ShopCore)                         | This lab                                      |
+|-----------------|-----------------------------------------------|-----------------------------------------------|
+| Root module     | `src/environments/test/`                      | `terraform/envs/local/`                       |
+| Child modules   | `src/modules/*`, mostly one Azure resource each | `modules/team-namespace/`: 4 resources = one "tenant" |
+| Provider        | `azurerm` → Azure Resource Manager            | `kubernetes` + `helm` → the cluster's API     |
+| Authentication  | `az login` / service principal                | kubeconfig context `minikube`                 |
+| Backend         | blob in a Storage Account made by hand first  | Secret in the cluster, which exists first     |
+| What it creates | the infrastructure: RG, VNet, APIM, Container Apps, PostgreSQL | objects in a cluster: namespaces, quotas, RBAC, Argo CD |
+| Similar things  | one module call per service (order, punchout, erp) | ONE module call with `for_each` over a map |
+| App deployments | Terraform sets the Container Apps' image      | stops at Argo CD; Git + Argo CD deploy apps   |
+| Secrets         | `sensitive` variables from the pipeline       | none in Terraform (Sealed Secrets, Phase 6)   |
 
 The three differences worth understanding:
 

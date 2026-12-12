@@ -2,12 +2,28 @@
 
 Argo CD already deployed the stack in Phase 3. This phase is about **using** it.
 
-| Signal | Collected by | Stored in | Query language | Look at it in |
-|---|---|---|---|---|
-| Metrics | Prometheus scraping `/metrics` (ServiceMonitors), node-exporter, kube-state-metrics, cAdvisor | Prometheus TSDB | PromQL | Grafana, Prometheus UI |
-| Logs | Alloy tailing pod logs via the API | Loki | LogQL | Grafana Explore |
-| Traces | Apps send OTLP -> Alloy -> | Tempo | TraceQL | Grafana Explore |
-| Alerts | PrometheusRule evaluated by Prometheus | Alertmanager (routing, grouping, silencing) | | Alertmanager UI, webhook |
+| Signal  | Flow                                          | Query in | Look at it in           |
+|---------|-----------------------------------------------|----------|-------------------------|
+| Metrics | app `/metrics` <- Prometheus scrapes          | PromQL   | Grafana, Prometheus UI  |
+| Logs    | pod stdout -> Alloy -> Loki                   | LogQL    | Grafana Explore         |
+| Traces  | app (OTLP) -> Alloy -> Tempo                  | TraceQL  | Grafana Explore         |
+| Alerts  | Prometheus rules -> Alertmanager -> receivers | -        | Alertmanager UI, webhook |
+
+What each one means:
+
+- **Metrics** are numbers over time (requests/s, memory). Prometheus **pulls** them: every 30s it scrapes the
+  `/metrics` endpoint of every target and stores the result in its own database (TSDB).
+  - **Our apps:** a ServiceMonitor tells Prometheus which Services to scrape.
+  - **Nodes:** node-exporter reports CPU, disk and network per node.
+  - **Kubernetes objects:** kube-state-metrics reports things like "pods not ready" and "replicas wanted vs running".
+  - **Containers:** cAdvisor, built into the kubelet, reports CPU and memory per container.
+- **Logs** are the lines an app writes to stdout. Alloy, the collector, reads them through the Kubernetes API,
+  adds labels (namespace, pod, container) and **pushes** them to Loki.
+- **Traces** follow one request across services: which service called which, and how long each step took. The app
+  sends them over OTLP (the OpenTelemetry protocol) to Alloy, which forwards them to Tempo.
+- **Alerts** aren't a data type of their own. Prometheus evaluates PrometheusRule queries (for example "error
+  ratio > 5% for 5m"); when one fires, it sends it to Alertmanager. Alertmanager groups duplicates, applies
+  silences, and routes it to a receiver (Slack, email, a webhook such as our alert-explainer).
 
 ## Open everything
 

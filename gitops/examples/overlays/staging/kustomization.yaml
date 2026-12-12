@@ -1,0 +1,60 @@
+# STAGING overlay for status-api. EXAMPLE ONLY: no Argo CD Application points at this folder, so nothing deploys it.
+# Render it to see the result:   kubectl kustomize gitops/examples/overlays/staging
+#
+# What an overlay is: "take the base, change only what differs in this environment". The base stays the single
+# copy of the manifests; each env folder holds just its differences. .NET analogy: appsettings.json (base) +
+# appsettings.Staging.json (overlay). Only the keys you override are in the second file.
+#
+# Scenario: staging runs in the SAME cluster as another env, so it needs its own namespace. Small and cheap.
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../apps/status-api      # the BASE: the folder Argo CD deploys today. A folder with a kustomization.yaml
+                                  # is rendered first, then everything below is applied on top of its output.
+                                  # In a real repo it would be apps/status-api/base (see ../README.md)
+
+namespace: status-api-staging     # overrides the base's "namespace: status-api" on EVERY object.
+                                  # This namespace doesn't exist: Terraform would have to create it (quota + PSA)
+
+labels:                           # adds env=staging to every object, so `kubectl get all -A -l env=staging` works
+  - pairs: { env: staging }
+    includeSelectors: false       # DON'T add it to selectors: a Deployment's selector is immutable, and changing it
+                                  # later would force delete + recreate. (Old `commonLabels:` did add it: a known trap)
+
+images:
+  - name: ghcr.io/ares0509/status-api   # matches the image as the base renders it (base turned "status-api" into this)
+    newTag: latest                       # staging follows every build: CI would rewrite this tag on each merge to main
+
+patches:
+  # Style 1, STRATEGIC MERGE patch: a partial YAML object. Kustomize finds the object by kind + name and merges
+  # only the fields you wrote. Easiest to read; good for changing values.
+  - path: hpa-small.yaml
+
+  # Style 2, JSON 6902 patch: a list of precise operations (add / replace / remove) on a path. More verbose, but it
+  # can do what a merge can't, e.g. remove a field or append to a list.
+  - target: { kind: Deployment, name: status-api }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 10m, memory: 32Mi }      # staging is mostly idle: request less, fit more on a shared node
+      - op: remove
+        path: /spec/replicas                   # the HPA owns the count (see prod/kustomization.yaml for why)
+
+  # Style 3, DELETE patch: drop an object the base has. GOTCHA this solves: `namespace:` above only rewrites
+  # metadata.namespace. Text INSIDE strings is not touched, and the dashboard JSON and the alert rules contain
+  # PromQL with namespace="status-api" hard-coded. In staging they would watch the wrong namespace, and the
+  # dashboard's uid would collide with the original in Grafana. So staging ships without them.
+  # (The cleaner fix: write the dashboard with a $namespace variable and the alerts with `by (namespace)`, so one
+  # copy serves every env.)
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: status-api-dashboard }
+  - patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1
+      kind: PrometheusRule
+      metadata: { name: status-api }

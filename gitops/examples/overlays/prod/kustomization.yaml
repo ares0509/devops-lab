@@ -1,0 +1,45 @@
+# PROD overlay for status-api. EXAMPLE ONLY: no Argo CD Application points at this folder, so nothing deploys it.
+# Render it to see the result:   kubectl kustomize gitops/examples/overlays/prod
+#
+# Scenario: prod is its OWN cluster (in a cloud, 3 zones), so the namespace stays "status-api". The differences
+# from the base: a pinned image, more capacity, an HPA that really owns the replica count, and zone spreading.
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../apps/status-api      # same base as staging. Both envs get every base change (a new probe, a new env var)
+                                  # automatically; only the differences live here
+
+labels:
+  - pairs: { env: prod }
+    includeSelectors: false
+
+images:
+  - name: ghcr.io/ares0509/status-api
+    newTag: sha-3f9c2a1           # PINNED to the exact build that passed staging (CI tags images sha-<7 chars>).
+                                  # PROMOTION = a PR that changes only this line. The PR is the approval, the merge is
+                                  # the deploy, and `git revert` of that PR is the rollback. Never "latest" in prod:
+                                  # you could not tell which code runs, and a pod restart could pull a different build
+
+patches:
+  - path: hpa-prod.yaml           # strategic merge: higher min/max
+  - path: resources-prod.yaml     # strategic merge: bigger requests/limits for the container
+
+  # JSON 6902 patches: things a merge can't express.
+  - target: { kind: Deployment, name: status-api }
+    patch: |-
+      # REMOVE replicas: the HPA owns the replica count in prod. If Git kept "replicas: 3", Argo CD's selfHeal and the
+      # HPA would overwrite each other forever (see gitops/README.md, exercise 1). minReplicas is the baseline now.
+      - op: remove
+        path: /spec/replicas
+      # APPEND a second spread rule (the "-" at the end of the path = add to the end of the list): spread across
+      # availability ZONES, not only across nodes. topology.kubernetes.io/zone is set on every node by AKS/EKS/GKE.
+      # DoNotSchedule = hard rule: a zone outage must never take out more than ~1/3 of the pods.
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints/-
+        value:
+          maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: { matchLabels: { app: status-api } }

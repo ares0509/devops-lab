@@ -83,7 +83,13 @@ users would come in through a LoadBalancer or an Ingress/Gateway with a DNS name
    manages it). Put it back with `kubectl -n boutique scale deploy adservice --replicas=1`.
    Interview line: "Self-heal only covers what's in Git. Anything you don't declare, someone else can change."
 3. **Prune.** Delete `apps/status-api/hpa-pdb.yaml` from the kustomization and push. The HPA and PDB disappear from the cluster. Put them back.
-4. **Rollback.** In the UI: status-api -> History and Rollback. Then notice auto-sync re-applies Git. The GitOps rollback is `git revert`.
+4. **Rollback.** In the UI: status-api -> History and Rollback shows each sync with its commit. Try Rollback: Argo CD
+   refuses while auto-sync is on. Turn auto-sync off in the UI and watch `root` turn it back on within seconds: the
+   status-api Application itself is defined in Git, so a UI change to it is drift. With automated GitOps the
+   rollback is `git revert <sha>`, a new commit that undoes the old one (history stays, it goes through review
+   like any change). Do it for exercise 3: revert the commit that removed `hpa-pdb.yaml` and push.
+   Careful: `git revert` undoes the WHOLE commit. If that commit also changed other files, restore just the one
+   file instead: `git checkout <sha>~1 -- <path>`.
 5. **Diff before merge.** `argocd app diff status-api --local gitops/apps/status-api` (install the `argocd` CLI with winget) shows what a change would do.
 6. **Break the YAML** on purpose (wrong indentation), push, and find the error in the Argo UI (`ComparisonError`).
 
@@ -95,6 +101,7 @@ users would come in through a LoadBalancer or an Ingress/Gateway with a DNS name
 * It is **pull-based**: the agent runs inside the cluster and pulls from Git. CI needs no cluster credentials and the API server needs no inbound access.
 * Components: `argocd-server` (UI/API), `repo-server` (clones and renders manifests), `application-controller` (diff + sync), `applicationset-controller` (generate many apps from templates, e.g. one per cluster or per folder), Redis (cache).
 * Multi-environment: one folder or overlay per env (`overlays/dev`, `overlays/prod`), promotion = PR that changes the prod overlay's image tag.
+  Worked example with staging + prod overlays on top of status-api: [examples/overlays/](examples/overlays/README.md).
 
 ## The alternative: push-based deploys (no GitOps)
 

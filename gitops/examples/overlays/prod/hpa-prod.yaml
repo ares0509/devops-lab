@@ -1,0 +1,8 @@
+# Strategic merge patch for the HPA: only the fields that differ from the base.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: status-api
+spec:
+  minReplicas: 3      # one per zone: survives a zone outage. With the HPA owning replicas, THIS is the normal count
+  maxReplicas: 10

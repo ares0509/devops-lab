@@ -1,0 +1,9 @@
+# Strategic merge patch: only the fields to change. apiVersion + kind + metadata.name tell Kustomize WHICH object
+# in the base to patch; everything not written here (scaleTargetRef, metrics...) stays as in the base.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: status-api
+spec:
+  minReplicas: 1      # base: 2. Staging doesn't need redundancy
+  maxReplicas: 2      # base: 5. Cap the cost if a load test runs wild
